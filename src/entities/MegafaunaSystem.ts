@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CruiserSimulation } from '../sim/cruisers';
+import { applyInfiniteBounds } from './InspectRegistry';
 import {
   applyAnglerfishShader,
   applyDumboOctopusShader,
@@ -643,8 +644,7 @@ export class MegafaunaSystem {
 
       const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, count);
       mesh.name = spec.name;
-      mesh.frustumCulled = false;
-      mesh.boundingSphere = null;
+      applyInfiniteBounds(mesh);
 
       this.batches.push({
         mesh,

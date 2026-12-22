@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getTerrainHeight } from '../sim/terrainMath';
+import { applyInfiniteBounds } from './InspectRegistry';
 import {
   createJellyfishBellMaterial,
   createJellyfishTentacleMaterial,
@@ -159,8 +160,7 @@ export class JellyfishSystem {
 
     this.bellMesh = new THREE.InstancedMesh(this.bellGeometry, this.bellMaterial, JELLYFISH_COUNT);
     this.bellMesh.name = 'JellyfishBells';
-    this.bellMesh.frustumCulled = false;
-    this.bellMesh.boundingSphere = null;
+    applyInfiniteBounds(this.bellMesh);
 
     this.tentacleMesh = new THREE.InstancedMesh(
       this.tentacleGeometry,
@@ -168,8 +168,7 @@ export class JellyfishSystem {
       JELLYFISH_COUNT,
     );
     this.tentacleMesh.name = 'JellyfishTentacles';
-    this.tentacleMesh.frustumCulled = false;
-    this.tentacleMesh.boundingSphere = null;
+    applyInfiniteBounds(this.tentacleMesh);
 
     for (let i = 0; i < JELLYFISH_COUNT; i++) {
       // Distribute across Twilight (Y: -30 to -78) and Midnight (Y: -78 to -112)

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getTerrainHeight } from '../sim/terrainMath';
+import { applyInfiniteBounds } from '../entities/InspectRegistry';
 
 const VENT_TARGET_COUNT = 5;
 const PARTICLES_PER_VENT = 68;
@@ -179,13 +180,11 @@ export class HydrothermalVents {
 
     this.chimneyMesh = new THREE.InstancedMesh(this.chimneyGeometry, this.chimneyMaterial, count);
     this.chimneyMesh.name = 'HydrothermalVentChimneys';
-    this.chimneyMesh.frustumCulled = false;
-    this.chimneyMesh.boundingSphere = null;
+    applyInfiniteBounds(this.chimneyMesh);
 
     this.glowMesh = new THREE.InstancedMesh(this.glowGeometry, this.glowMaterial, count);
     this.glowMesh.name = 'HydrothermalVentGlow';
-    this.glowMesh.frustumCulled = false;
-    this.glowMesh.boundingSphere = null;
+    applyInfiniteBounds(this.glowMesh);
 
     const dummy = new THREE.Object3D();
     for (let i = 0; i < count; i++) {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BoidsSimulation } from '../sim/boids';
 import { applyFishSwimShader, type FishSwimUniforms } from '../shaders/fishSwim.glsl';
+import { applyInfiniteBounds } from './InspectRegistry';
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -359,8 +360,7 @@ export class FishSystem {
 
       const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, count);
       mesh.name = spec.name;
-      mesh.frustumCulled = false;
-      mesh.boundingSphere = null;
+      applyInfiniteBounds(mesh);
 
       for (let i = 0; i < count; i++) {
         const bIdx = indices[i];

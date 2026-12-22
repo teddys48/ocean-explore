@@ -318,21 +318,31 @@ export const SPECIES_CATALOG: Record<string, SpeciesInfo> = {
 const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
 
+export function applyInfiniteBounds(mesh: THREE.InstancedMesh): void {
+  mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 1e7);
+  mesh.boundingBox = new THREE.Box3(
+    new THREE.Vector3(-1e7, -1e7, -1e7),
+    new THREE.Vector3(1e7, 1e7, 1e7),
+  );
+  mesh.frustumCulled = false;
+}
+
 export class InspectRegistry {
   private readonly infoByObject = new Map<THREE.Object3D, SpeciesInfo>();
   private readonly targets: THREE.Object3D[] = [];
 
   constructor() {
-    _raycaster.far = 50;
+    _raycaster.far = 80;
   }
 
   public register(object: THREE.Object3D, info: SpeciesInfo): void {
     if (object instanceof THREE.InstancedMesh) {
       object.geometry.computeBoundingSphere();
-      // Disable stale mesh-level boundingSphere culling for moving instanced batches
-      object.boundingSphere = null;
+      object.geometry.computeBoundingBox();
+      applyInfiniteBounds(object);
     } else if (object instanceof THREE.Mesh) {
       object.geometry.computeBoundingSphere();
+      object.geometry.computeBoundingBox();
     }
 
     if (!this.infoByObject.has(object)) {
@@ -342,16 +352,23 @@ export class InspectRegistry {
   }
 
   public getInfo(object: THREE.Object3D): SpeciesInfo | null {
-    return this.infoByObject.get(object) ?? null;
+    let curr: THREE.Object3D | null = object;
+    while (curr !== null) {
+      const info = this.infoByObject.get(curr);
+      if (info) return info;
+      curr = curr.parent;
+    }
+    return null;
   }
 
   public raycast(camera: THREE.PerspectiveCamera, ndcX: number, ndcY: number): SpeciesInfo | null {
     if (this.targets.length === 0) return null;
+    camera.updateMatrixWorld();
     _ndc.set(ndcX, ndcY);
     _raycaster.setFromCamera(_ndc, camera);
-    const hits = _raycaster.intersectObjects(this.targets, false);
+    const hits = _raycaster.intersectObjects(this.targets, true);
     if (hits.length === 0) return null;
-    return this.infoByObject.get(hits[0].object) ?? null;
+    return this.getInfo(hits[0].object);
   }
 
   public clear(): void {

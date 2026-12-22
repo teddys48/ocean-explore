@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createBiomeSample, getTerrainHeight, sampleBiomeAt } from '../sim/terrainMath';
+import { applyInfiniteBounds } from '../entities/InspectRegistry';
 
 export const MACRO_CELL_SIZE = 320;
 const ACTIVE_RADIUS_CELLS = 1; // 3x3 macro-cells around diver
@@ -207,9 +208,9 @@ export class LandmarksSystem {
     });
     this.archMesh = new THREE.InstancedMesh(this.archGeo, this.archMat, MAX_CELLS);
     this.archMesh.name = 'NaturalSeaArches';
-    this.archMesh.frustumCulled = false;
     this.archGeo.computeBoundingSphere();
-    this.archMesh.boundingSphere = null;
+    this.archGeo.computeBoundingBox();
+    applyInfiniteBounds(this.archMesh);
     this.group.add(this.archMesh);
 
     this.shipGeo = buildShipwreckGeometry();
@@ -220,9 +221,9 @@ export class LandmarksSystem {
     });
     this.shipMesh = new THREE.InstancedMesh(this.shipGeo, this.shipMat, MAX_CELLS);
     this.shipMesh.name = 'SunkenShipwrecks';
-    this.shipMesh.frustumCulled = false;
     this.shipGeo.computeBoundingSphere();
-    this.shipMesh.boundingSphere = null;
+    this.shipGeo.computeBoundingBox();
+    applyInfiniteBounds(this.shipMesh);
     this.group.add(this.shipMesh);
 
     this.brineGeo = buildBrinePoolGeometry();
@@ -257,9 +258,9 @@ export class LandmarksSystem {
     });
     this.brineMesh = new THREE.InstancedMesh(this.brineGeo, this.brineMat, MAX_CELLS);
     this.brineMesh.name = 'AbyssalBrinePools';
-    this.brineMesh.frustumCulled = false;
     this.brineGeo.computeBoundingSphere();
-    this.brineMesh.boundingSphere = null;
+    this.brineGeo.computeBoundingBox();
+    applyInfiniteBounds(this.brineMesh);
     this.group.add(this.brineMesh);
 
     this.rebuildAround(initialWorldX, initialWorldZ, 0, 0);

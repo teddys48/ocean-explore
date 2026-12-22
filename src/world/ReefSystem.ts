@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { getTerrainHeight, getTerrainSlope } from '../sim/terrainMath';
 import { applyUnderwaterCaustics } from '../shaders/caustics.glsl';
 import { applyUnderwaterSway } from '../shaders/sway.glsl';
+import { applyInfiniteBounds } from '../entities/InspectRegistry';
 
 const SPAWN_X = 0;
 const SPAWN_Z = 54;
@@ -249,8 +250,7 @@ export class ReefSystem {
 
     this.boulderMesh = new THREE.InstancedMesh(boulderGeo, boulderMat, BOULDER_COUNT);
     this.boulderMesh.name = 'ReefBoulders';
-    this.boulderMesh.frustumCulled = false;
-    this.boulderMesh.boundingSphere = null;
+    applyInfiniteBounds(this.boulderMesh);
     this.batches.push({ mesh: this.boulderMesh, maxCount: 0 });
     this.group.add(this.boulderMesh);
 
@@ -266,8 +266,7 @@ export class ReefSystem {
       this.materials.push(mat);
       const mesh = new THREE.InstancedMesh(geo, mat, capacity);
       mesh.name = name;
-      mesh.frustumCulled = false;
-      mesh.boundingSphere = null;
+      applyInfiniteBounds(mesh);
       this.batches.push({ mesh, maxCount: 0 });
       this.group.add(mesh);
       return mesh;
@@ -296,8 +295,7 @@ export class ReefSystem {
 
     this.seaFanMesh = new THREE.InstancedMesh(seaFanGeo, seaFanMat, SEA_FAN_COUNT);
     this.seaFanMesh.name = 'SeaFans';
-    this.seaFanMesh.frustumCulled = false;
-    this.seaFanMesh.boundingSphere = null;
+    applyInfiniteBounds(this.seaFanMesh);
     this.batches.push({ mesh: this.seaFanMesh, maxCount: 0 });
     this.group.add(this.seaFanMesh);
 
@@ -319,8 +317,7 @@ export class ReefSystem {
 
     this.grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, SEAGRASS_COUNT);
     this.grassMesh.name = 'SeagrassTufts';
-    this.grassMesh.frustumCulled = false;
-    this.grassMesh.boundingSphere = null;
+    applyInfiniteBounds(this.grassMesh);
     this.batches.push({ mesh: this.grassMesh, maxCount: 0 });
     this.group.add(this.grassMesh);
 
@@ -343,8 +340,7 @@ export class ReefSystem {
 
     this.kelpMesh = new THREE.InstancedMesh(kelpGeo, kelpMat, KELP_COUNT);
     this.kelpMesh.name = 'GiantKelpForest';
-    this.kelpMesh.frustumCulled = false;
-    this.kelpMesh.boundingSphere = null;
+    applyInfiniteBounds(this.kelpMesh);
     this.batches.push({ mesh: this.kelpMesh, maxCount: 0 });
     this.group.add(this.kelpMesh);
 
