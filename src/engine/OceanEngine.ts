@@ -1,0 +1,580 @@
+import * as THREE from 'three';
+import type { ZoneId } from '../sim/zones';
+import { FishSystem } from '../entities/FishSystem';
+import { InspectRegistry, SPECIES_CATALOG, type SpeciesInfo } from '../entities/InspectRegistry';
+import { JellyfishSystem } from '../entities/JellyfishSystem';
+import { MegafaunaSystem } from '../entities/MegafaunaSystem';
+import { AtmosphereSystem } from '../world/AtmosphereSystem';
+import { BioluminescenceSystem } from '../world/BioluminescenceSystem';
+import { HydrothermalVents } from '../world/HydrothermalVents';
+import { MarineSnow } from '../world/MarineSnow';
+import { ReefSystem } from '../world/ReefSystem';
+import { TerrainSystem } from '../world/TerrainSystem';
+import { WaterSurface } from '../world/WaterSurface';
+import { AudioEngine } from './AudioEngine';
+import { CameraController } from './CameraController';
+import { PostProcessing } from './PostProcessing';
+import {
+  QUALITY_CONFIGS,
+  loadPreferences,
+  savePreferences,
+  type QualityPreset,
+  type UserPreferences,
+} from './quality';
+
+export interface HudSnapshot {
+  ready: boolean;
+  diveStarted: boolean;
+  depthMeters: number;
+  zoneName: string;
+  zoneId: ZoneId;
+  headingDeg: number;
+  flashlightOn: boolean;
+  hoveredTargetName: string | null;
+  inspectedSpecies: SpeciesInfo | null;
+  fps: number;
+  drawCalls: number;
+  pointerLocked: boolean;
+  qualityPreset: QualityPreset;
+  audioMuted: boolean;
+  audioVolume: number;
+  showTelemetry: boolean;
+  sonarCooldownSec: number;
+}
+
+const HUD_INTERVAL_SEC = 1 / 12;
+const HOVER_INTERVAL_SEC = 0.1;
+const CLICK_MOVE_THRESHOLD_PX = 5;
+
+export class OceanEngine {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly clock: THREE.Clock;
+  private readonly postProcessing: PostProcessing;
+  private readonly audio: AudioEngine;
+
+  private readonly terrain: TerrainSystem;
+  private readonly reef: ReefSystem;
+  private readonly fish: FishSystem;
+  private readonly jellyfish: JellyfishSystem;
+  private readonly megafauna: MegafaunaSystem;
+  private readonly bioluminescence: BioluminescenceSystem;
+  private readonly vents: HydrothermalVents;
+  private readonly waterSurface: WaterSurface;
+  private readonly atmosphere: AtmosphereSystem;
+  private readonly marineSnow: MarineSnow;
+  private readonly cameraController: CameraController;
+  private readonly inspectRegistry: InspectRegistry;
+
+  private readonly prefs: UserPreferences;
+  private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
+  private readonly hudSnapshot: HudSnapshot;
+
+  private rafId: number | null = null;
+  private disposed = false;
+  private ready = false;
+  private diveStarted = false;
+  private bloomEnabled = true;
+
+  private elapsedTime = 0;
+  private hudTimer = 0;
+  private hoverTimer = 0;
+  private fpsAccumTime = 0;
+  private fpsFrameCount = 0;
+  private currentFps = 60;
+
+  private hoveredTarget: SpeciesInfo | null = null;
+  private inspectedSpecies: SpeciesInfo | null = null;
+  private pointerDownX = 0;
+  private pointerDownY = 0;
+  private pointerMoved = false;
+  private freeCursorNdcX = 0;
+  private freeCursorNdcY = 0;
+  private hasFreeCursorPos = false;
+
+  private readonly handleResizeBound: () => void;
+  private readonly handleKeyDownBound: (e: KeyboardEvent) => void;
+  private readonly handlePointerDownBound: (e: PointerEvent) => void;
+  private readonly handlePointerMoveBound: (e: PointerEvent) => void;
+  private readonly handlePointerUpBound: (e: PointerEvent) => void;
+  private readonly handleVisibilityChangeBound: () => void;
+  private readonly animateBound: () => void;
+
+  constructor(canvas: HTMLCanvasElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
+    this.canvas = canvas;
+    this.onHudUpdate = onHudUpdate;
+    this.prefs = loadPreferences();
+
+    this.hudSnapshot = {
+      ready: false,
+      diveStarted: false,
+      depthMeters: 0,
+      zoneName: 'Sunlight Zone',
+      zoneId: 'sunlight',
+      headingDeg: 0,
+      flashlightOn: false,
+      hoveredTargetName: null,
+      inspectedSpecies: null,
+      fps: 60,
+      drawCalls: 0,
+      pointerLocked: false,
+      qualityPreset: this.prefs.qualityPreset,
+      audioMuted: this.prefs.audioMuted,
+      audioVolume: this.prefs.audioVolume,
+      showTelemetry: this.prefs.showTelemetry,
+      sonarCooldownSec: 0,
+    };
+
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setSize(width, height, false);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+
+    this.scene = new THREE.Scene();
+
+    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.25, 360);
+    this.clock = new THREE.Clock();
+
+    this.audio = new AudioEngine();
+    this.audio.setMuted(this.prefs.audioMuted);
+    this.audio.setVolume(this.prefs.audioVolume);
+
+    this.terrain = new TerrainSystem();
+    this.scene.add(this.terrain.mesh);
+
+    this.reef = new ReefSystem();
+    this.scene.add(this.reef.group);
+
+    this.fish = new FishSystem();
+    this.scene.add(this.fish.group);
+
+    this.jellyfish = new JellyfishSystem();
+    this.scene.add(this.jellyfish.group);
+
+    this.megafauna = new MegafaunaSystem();
+    this.scene.add(this.megafauna.group);
+
+    this.vents = new HydrothermalVents();
+    this.scene.add(this.vents.group);
+
+    this.waterSurface = new WaterSurface();
+    this.scene.add(this.waterSurface.group);
+
+    this.atmosphere = new AtmosphereSystem(this.scene);
+
+    this.cameraController = new CameraController(this.camera, canvas, (locked) => {
+      this.hudSnapshot.pointerLocked = locked;
+      this.onHudUpdate(this.hudSnapshot);
+    });
+    this.cameraController.attachFlashlight(this.scene);
+    this.cameraController.setInputEnabled(false);
+
+    this.marineSnow = new MarineSnow(this.camera.position);
+    this.scene.add(this.marineSnow.points);
+
+    this.bioluminescence = new BioluminescenceSystem(this.camera.position);
+    this.scene.add(this.bioluminescence.points);
+
+    // Register inspectable species targets
+    this.inspectRegistry = new InspectRegistry();
+    for (const target of this.reef.getInspectableTargets()) {
+      this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
+    }
+    for (const target of this.fish.getInspectableTargets()) {
+      this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
+    }
+    for (const target of this.jellyfish.getInspectableTargets()) {
+      this.inspectRegistry.register(target, SPECIES_CATALOG.bioluminescentJellyfish);
+    }
+    for (const target of this.megafauna.getInspectableTargets()) {
+      this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
+    }
+    for (const target of this.vents.getInspectableTargets()) {
+      this.inspectRegistry.register(target, SPECIES_CATALOG.hydrothermalVent);
+    }
+
+    this.postProcessing = new PostProcessing(
+      this.renderer,
+      this.scene,
+      this.camera,
+      width,
+      height,
+      { bloomThreshold: 0.98, bloomStrength: 0.62, bloomRadius: 0.45 },
+    );
+
+    // Apply persisted quality preset immediately before first render
+    this.applyQualityPreset(this.prefs.qualityPreset, false);
+
+    const initialDepth = Math.max(0, -this.camera.position.y);
+    this.atmosphere.update(initialDepth);
+    this.waterSurface.update(0, initialDepth, this.atmosphere.fog.color, this.atmosphere.fog.density);
+
+    // Render initial live frame so LoadingOverlay can transition cleanly with zero fake delays
+    this.renderFrame();
+    this.ready = true;
+    this.pushHudSnapshot(initialDepth);
+
+    this.handleResizeBound = this.handleResize.bind(this);
+    this.handleKeyDownBound = this.handleKeyDown.bind(this);
+    this.handlePointerDownBound = this.handlePointerDown.bind(this);
+    this.handlePointerMoveBound = this.handlePointerMove.bind(this);
+    this.handlePointerUpBound = this.handlePointerUp.bind(this);
+    this.handleVisibilityChangeBound = this.handleVisibilityChange.bind(this);
+    this.animateBound = this.animate.bind(this);
+
+    window.addEventListener('resize', this.handleResizeBound);
+    window.addEventListener('keydown', this.handleKeyDownBound);
+    canvas.addEventListener('pointerdown', this.handlePointerDownBound);
+    window.addEventListener('pointermove', this.handlePointerMoveBound);
+    canvas.addEventListener('pointerup', this.handlePointerUpBound);
+    document.addEventListener('visibilitychange', this.handleVisibilityChangeBound);
+
+    this.rafId = requestAnimationFrame(this.animateBound);
+  }
+
+  public beginDive(): void {
+    if (this.disposed || this.diveStarted) return;
+    this.diveStarted = true;
+    this.cameraController.setInputEnabled(true);
+    this.audio.unlock();
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.pushHudSnapshot(depthMeters);
+  }
+
+  public setQualityPreset(preset: QualityPreset): void {
+    if (this.disposed) return;
+    this.applyQualityPreset(preset, true);
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.pushHudSnapshot(depthMeters);
+  }
+
+  private applyQualityPreset(preset: QualityPreset, persist: boolean): void {
+    const config = QUALITY_CONFIGS[preset];
+    this.prefs.qualityPreset = preset;
+    this.bloomEnabled = config.bloomEnabled;
+
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, config.maxDpr);
+
+    this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setSize(width, height, false);
+    this.postProcessing.setSize(width, height, pixelRatio);
+
+    this.reef.setDensityScale(config.reefDensity);
+    this.marineSnow.setDensityScale(config.particleDensity);
+    this.bioluminescence.setDensityScale(config.particleDensity);
+    this.fish.setDensityScale(config.fishDensity);
+    this.jellyfish.setDensityScale(config.jellyfishDensity);
+    this.megafauna.setDensityScale(config.megafaunaDensity);
+    this.waterSurface.setGodRaysEnabled(config.godRaysEnabled);
+
+    if (persist) {
+      savePreferences(this.prefs);
+    }
+  }
+
+  public setAudioMuted(muted: boolean): void {
+    if (this.disposed) return;
+    this.prefs.audioMuted = muted;
+    if (!muted && !this.audio.isUnlocked) {
+      this.audio.unlock();
+    }
+    this.audio.setMuted(muted);
+    savePreferences(this.prefs);
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.pushHudSnapshot(depthMeters);
+  }
+
+  public toggleMute(): void {
+    this.setAudioMuted(!this.prefs.audioMuted);
+  }
+
+  public setAudioVolume(volume: number): void {
+    if (this.disposed) return;
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.prefs.audioVolume = clamped;
+    this.audio.setVolume(clamped);
+    savePreferences(this.prefs);
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.pushHudSnapshot(depthMeters);
+  }
+
+  public setShowTelemetry(show: boolean): void {
+    if (this.disposed) return;
+    this.prefs.showTelemetry = show;
+    savePreferences(this.prefs);
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.pushHudSnapshot(depthMeters);
+  }
+
+  public triggerSonar(): void {
+    if (this.disposed) return;
+    if (this.audio.triggerSonar()) {
+      const depthMeters = Math.max(0, -this.camera.position.y);
+      this.pushHudSnapshot(depthMeters);
+    }
+  }
+
+  public resetDive(): void {
+    if (this.disposed) return;
+    this.cameraController.reset();
+    this.inspectedSpecies = null;
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.atmosphere.update(depthMeters);
+    this.pushHudSnapshot(depthMeters);
+  }
+
+  public toggleFlashlight(): void {
+    if (this.disposed) return;
+    const isOn = this.cameraController.toggleFlashlight();
+    this.audio.playUiCue(isOn ? 'flashlightOn' : 'flashlightOff');
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.pushHudSnapshot(depthMeters);
+  }
+
+  public clearInspectedSpecies(): void {
+    if (this.disposed) return;
+    if (this.inspectedSpecies !== null) {
+      this.audio.playUiCue('inspectClose');
+    }
+    this.inspectedSpecies = null;
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.pushHudSnapshot(depthMeters);
+  }
+
+  private renderFrame(): void {
+    if (this.bloomEnabled) {
+      this.postProcessing.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  private handleVisibilityChange(): void {
+    const hidden = document.hidden;
+    this.audio.setHidden(hidden);
+    if (!hidden) {
+      // Flush accumulated clock delta so returning from background causes zero physics jump.
+      this.clock.getDelta();
+    }
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (e.repeat) return;
+    // Ignore hotkeys while typing in form controls
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      return;
+    }
+
+    if (e.code === 'KeyM') {
+      this.toggleMute();
+      return;
+    }
+
+    if (!this.diveStarted) return;
+
+    if (e.code === 'KeyF') {
+      this.toggleFlashlight();
+    } else if (e.code === 'KeyG') {
+      this.triggerSonar();
+    } else if (e.code === 'KeyI' && this.cameraController.isPointerLocked) {
+      this.inspectAt(0, 0);
+    } else if (e.code === 'KeyX' || e.code === 'Backspace') {
+      if (this.inspectedSpecies !== null) {
+        this.clearInspectedSpecies();
+      }
+    }
+  }
+
+  private handlePointerDown(e: PointerEvent): void {
+    if (!this.diveStarted || e.button !== 0) return;
+    this.pointerDownX = e.clientX;
+    this.pointerDownY = e.clientY;
+    this.pointerMoved = false;
+
+    if (this.cameraController.isPointerLocked) {
+      this.inspectAt(0, 0);
+    }
+  }
+
+  private handlePointerMove(e: PointerEvent): void {
+    if (!this.diveStarted || this.cameraController.isPointerLocked) return;
+    const dx = e.clientX - this.pointerDownX;
+    const dy = e.clientY - this.pointerDownY;
+    if (dx * dx + dy * dy > CLICK_MOVE_THRESHOLD_PX * CLICK_MOVE_THRESHOLD_PX) {
+      this.pointerMoved = true;
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      this.freeCursorNdcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.freeCursorNdcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.hasFreeCursorPos = true;
+    }
+  }
+
+  private handlePointerUp(e: PointerEvent): void {
+    if (!this.diveStarted || e.button !== 0 || this.cameraController.isPointerLocked) return;
+    if (!this.pointerMoved) {
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        this.inspectAt(ndcX, ndcY);
+      }
+    }
+  }
+
+  private inspectAt(ndcX: number, ndcY: number): void {
+    const prev = this.inspectedSpecies;
+    const hit = this.inspectRegistry.raycast(this.camera, ndcX, ndcY);
+    this.inspectedSpecies = hit;
+    if (hit !== null && hit !== prev) {
+      this.audio.playUiCue('inspectOpen');
+    } else if (hit === null && prev !== null) {
+      this.audio.playUiCue('inspectClose');
+    }
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.pushHudSnapshot(depthMeters);
+  }
+
+  private handleResize(): void {
+    if (this.disposed) return;
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
+    const maxDpr = QUALITY_CONFIGS[this.prefs.qualityPreset].maxDpr;
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setSize(width, height, false);
+    this.postProcessing.setSize(width, height, pixelRatio);
+  }
+
+  private pushHudSnapshot(depthMeters: number): void {
+    this.hudSnapshot.ready = this.ready;
+    this.hudSnapshot.diveStarted = this.diveStarted;
+    this.hudSnapshot.depthMeters = depthMeters;
+    this.hudSnapshot.zoneName = this.atmosphere.zoneName;
+    this.hudSnapshot.zoneId = this.atmosphere.zoneId;
+    this.hudSnapshot.headingDeg = this.cameraController.headingDeg;
+    this.hudSnapshot.flashlightOn = this.cameraController.isFlashlightOn;
+    this.hudSnapshot.hoveredTargetName = this.hoveredTarget ? this.hoveredTarget.commonName : null;
+    this.hudSnapshot.inspectedSpecies = this.inspectedSpecies;
+    this.hudSnapshot.fps = this.currentFps;
+    this.hudSnapshot.drawCalls = this.renderer.info.render.calls;
+    this.hudSnapshot.pointerLocked = this.cameraController.isPointerLocked;
+    this.hudSnapshot.qualityPreset = this.prefs.qualityPreset;
+    this.hudSnapshot.audioMuted = this.prefs.audioMuted;
+    this.hudSnapshot.audioVolume = this.prefs.audioVolume;
+    this.hudSnapshot.showTelemetry = this.prefs.showTelemetry;
+    this.hudSnapshot.sonarCooldownSec = this.audio.sonarCooldownRemaining;
+    this.onHudUpdate(this.hudSnapshot);
+  }
+
+  private animate(): void {
+    if (this.disposed) return;
+    this.rafId = requestAnimationFrame(this.animateBound);
+
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+    if (document.hidden) return;
+
+    this.elapsedTime += dt;
+    this.cameraController.update(dt);
+
+    const depthMeters = Math.max(0, -this.camera.position.y);
+    this.atmosphere.update(depthMeters);
+    this.terrain.update(this.elapsedTime);
+    this.reef.update(this.elapsedTime);
+    this.fish.update(dt, this.elapsedTime, this.camera.position);
+    this.jellyfish.update(dt, this.elapsedTime);
+    this.megafauna.update(dt, this.elapsedTime, this.camera.position);
+    this.vents.update(this.elapsedTime);
+    this.waterSurface.update(
+      this.elapsedTime,
+      depthMeters,
+      this.atmosphere.fog.color,
+      this.atmosphere.fog.density,
+    );
+    this.marineSnow.update(dt, this.camera.position, this.atmosphere.marineSnowOpacity);
+    this.bioluminescence.update(this.elapsedTime, this.camera.position, this.cameraController.speed);
+    this.audio.update(depthMeters, this.cameraController.speed);
+
+    // Throttled hover raycast (~10 Hz)
+    if (this.diveStarted) {
+      this.hoverTimer += dt;
+      if (this.hoverTimer >= HOVER_INTERVAL_SEC) {
+        this.hoverTimer = 0;
+        if (this.cameraController.isPointerLocked) {
+          this.hoveredTarget = this.inspectRegistry.raycast(this.camera, 0, 0);
+        } else if (this.hasFreeCursorPos) {
+          this.hoveredTarget = this.inspectRegistry.raycast(
+            this.camera,
+            this.freeCursorNdcX,
+            this.freeCursorNdcY,
+          );
+        }
+      }
+    }
+
+    this.renderFrame();
+
+    this.fpsAccumTime += dt;
+    this.fpsFrameCount += 1;
+    if (this.fpsAccumTime >= 0.4) {
+      this.currentFps = Math.round(this.fpsFrameCount / this.fpsAccumTime);
+      this.fpsAccumTime = 0;
+      this.fpsFrameCount = 0;
+    }
+
+    this.hudTimer += dt;
+    if (this.hudTimer >= HUD_INTERVAL_SEC) {
+      this.hudTimer = 0;
+      this.pushHudSnapshot(depthMeters);
+    }
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+
+    window.removeEventListener('resize', this.handleResizeBound);
+    window.removeEventListener('keydown', this.handleKeyDownBound);
+    this.canvas.removeEventListener('pointerdown', this.handlePointerDownBound);
+    window.removeEventListener('pointermove', this.handlePointerMoveBound);
+    this.canvas.removeEventListener('pointerup', this.handlePointerUpBound);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChangeBound);
+
+    this.audio.dispose();
+    this.inspectRegistry.clear();
+    this.cameraController.dispose();
+    this.bioluminescence.dispose();
+    this.marineSnow.dispose();
+    this.waterSurface.dispose();
+    this.vents.dispose();
+    this.megafauna.dispose();
+    this.jellyfish.dispose();
+    this.fish.dispose();
+    this.reef.dispose();
+    this.terrain.dispose();
+    this.atmosphere.dispose();
+    this.postProcessing.dispose();
+    this.scene.clear();
+    this.renderer.dispose();
+  }
+}
