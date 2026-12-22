@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLAYABLE_BOUND, getTerrainHeight } from '../sim/terrainMath';
+import { getTerrainHeight } from '../sim/terrainMath';
 
 const MAX_PITCH = THREE.MathUtils.degToRad(85);
 const CEILING_Y = -1.5;
@@ -7,6 +7,7 @@ const FLOOR_CLEARANCE = 2.2;
 const MOVE_ACCEL = 38;
 const WATER_DRAG = 4.2;
 const MAX_SPEED = 20;
+const BOOST_MULT = 2.4;
 const LOOK_SENSITIVITY_LOCKED = 0.0022;
 const LOOK_SENSITIVITY_DRAG = 0.0042;
 
@@ -31,6 +32,7 @@ export class CameraController {
   private readonly flashlight: THREE.SpotLight;
   private readonly flashlightTarget: THREE.Object3D;
   private flashlightOn = false;
+  private cruiseBoost = false;
 
   private yaw = SPAWN_YAW;
   private pitch = SPAWN_PITCH;
@@ -103,6 +105,20 @@ export class CameraController {
     return this.flashlightOn;
   }
 
+  public get isBoostActive(): boolean {
+    return (
+      this.cruiseBoost ||
+      this.keys.has('KeyB') ||
+      this.keys.has('AltLeft') ||
+      this.keys.has('AltRight')
+    );
+  }
+
+  public toggleCruiseBoost(): boolean {
+    this.cruiseBoost = !this.cruiseBoost;
+    return this.cruiseBoost;
+  }
+
   public get speed(): number {
     return this.velocity.length();
   }
@@ -140,7 +156,7 @@ export class CameraController {
     this.flashlightTarget.position.copy(this.lightTargetPos);
   }
 
-  public update(dt: number): void {
+  public update(dt: number, worldOriginX = 0, worldOriginZ = 0): void {
     this.camera.getWorldDirection(this.forward);
     this.right.crossVectors(this.forward, this.worldUp);
     if (this.right.lengthSq() > 0.0001) {
@@ -148,6 +164,8 @@ export class CameraController {
     } else {
       this.right.set(1, 0, 0);
     }
+
+    const boostMult = this.isBoostActive ? BOOST_MULT : 1;
 
     this.wishDir.set(0, 0, 0);
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.wishDir.add(this.forward);
@@ -161,45 +179,31 @@ export class CameraController {
 
     if (this.wishDir.lengthSq() > 0) {
       this.wishDir.normalize();
-      this.velocity.addScaledVector(this.wishDir, MOVE_ACCEL * dt);
+      this.velocity.addScaledVector(this.wishDir, MOVE_ACCEL * boostMult * dt);
     }
 
     // Exponential underwater drag
     const damping = Math.exp(-WATER_DRAG * dt);
     this.velocity.multiplyScalar(damping);
 
+    const maxSpeed = MAX_SPEED * boostMult;
     const speedSq = this.velocity.lengthSq();
-    if (speedSq > MAX_SPEED * MAX_SPEED) {
-      this.velocity.multiplyScalar(MAX_SPEED / Math.sqrt(speedSq));
+    if (speedSq > maxSpeed * maxSpeed) {
+      this.velocity.multiplyScalar(maxSpeed / Math.sqrt(speedSq));
     }
 
     this.camera.position.addScaledVector(this.velocity, dt);
 
-    // Soft horizontal world bounds
-    if (this.camera.position.x > PLAYABLE_BOUND) {
-      this.camera.position.x = PLAYABLE_BOUND;
-      this.velocity.x = Math.min(0, this.velocity.x);
-    } else if (this.camera.position.x < -PLAYABLE_BOUND) {
-      this.camera.position.x = -PLAYABLE_BOUND;
-      this.velocity.x = Math.max(0, this.velocity.x);
-    }
-
-    if (this.camera.position.z > PLAYABLE_BOUND) {
-      this.camera.position.z = PLAYABLE_BOUND;
-      this.velocity.z = Math.min(0, this.velocity.z);
-    } else if (this.camera.position.z < -PLAYABLE_BOUND) {
-      this.camera.position.z = -PLAYABLE_BOUND;
-      this.velocity.z = Math.max(0, this.velocity.z);
-    }
-
-    // Water surface ceiling
+    // Water surface ceiling (infinite horizontal X/Z exploration allowed)
     if (this.camera.position.y > CEILING_Y) {
       this.camera.position.y = CEILING_Y;
       if (this.velocity.y > 0) this.velocity.y = 0;
     }
 
-    // Seabed floor clearance
-    const floorY = getTerrainHeight(this.camera.position.x, this.camera.position.z) + FLOOR_CLEARANCE;
+    // Seabed floor clearance in true world coordinates
+    const worldX = this.camera.position.x + worldOriginX;
+    const worldZ = this.camera.position.z + worldOriginZ;
+    const floorY = getTerrainHeight(worldX, worldZ) + FLOOR_CLEARANCE;
     if (this.camera.position.y < floorY) {
       this.camera.position.y = floorY;
       if (this.velocity.y < 0) this.velocity.y = 0;

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export interface MegafaunaUniforms {
   uTime: { value: number };
+  uAnglerLightDim: { value: number };
 }
 
 /**
@@ -25,6 +26,7 @@ export function applyMantaSwimShader(
   material.onBeforeCompile = (shader, renderer) => {
     if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
     shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uAnglerLightDim = uniforms.uAnglerLightDim;
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
@@ -69,6 +71,7 @@ export function applyTurtleSwimShader(
   material.onBeforeCompile = (shader, renderer) => {
     if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
     shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uAnglerLightDim = uniforms.uAnglerLightDim;
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
@@ -110,6 +113,7 @@ export function applySharkSwimShader(
   material.onBeforeCompile = (shader, renderer) => {
     if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
     shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uAnglerLightDim = uniforms.uAnglerLightDim;
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
@@ -150,6 +154,7 @@ export function applySquidBiolumShader(
   material.onBeforeCompile = (shader, renderer) => {
     if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
     shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uAnglerLightDim = uniforms.uAnglerLightDim;
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
@@ -218,6 +223,7 @@ export function applyAnglerfishShader(
   material.onBeforeCompile = (shader, renderer) => {
     if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
     shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uAnglerLightDim = uniforms.uAnglerLightDim;
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
@@ -248,6 +254,7 @@ export function applyAnglerfishShader(
       '#include <common>',
       `#include <common>
       uniform float uTime;
+      uniform float uAnglerLightDim;
       varying float vEscaMask;
       varying float vAnglerPhase;`,
     );
@@ -256,7 +263,7 @@ export function applyAnglerfishShader(
       '#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>
       float lurePulse = 0.85 + 0.15 * sin(uTime * 3.1 + vAnglerPhase * 2.0);
-      totalEmissiveRadiance += vec3(1.55, 2.55, 2.25) * vEscaMask * lurePulse;`,
+      totalEmissiveRadiance += vec3(1.55, 2.55, 2.25) * vEscaMask * lurePulse * uAnglerLightDim;`,
     );
   };
 
@@ -337,4 +344,181 @@ export function createSiphonophoreMaterial(uniforms: MegafaunaUniforms): THREE.S
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
   });
+}
+
+/**
+ * Humpback Whale low-frequency vertical pitch wave shader.
+ */
+export function applyWhaleSwimShader(
+  material: THREE.MeshStandardMaterial,
+  uniforms: MegafaunaUniforms,
+): void {
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey?.bind(material);
+  const tag = 'whale-swim-v1';
+
+  material.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|${tag}` : tag;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
+    shader.uniforms.uTime = uniforms.uTime;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uTime;
+      attribute float aCruiserPhase;`,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      float whaleTail = clamp((1.5 - transformed.z) / 10.5, 0.0, 1.0);
+      float whaleWave = sin(uTime * 0.92 + aCruiserPhase + transformed.z * 0.28);
+      transformed.y += whaleWave * 1.15 * whaleTail * whaleTail;
+      // Subtle pectoral fin glide
+      float pecMask = smoothstep(1.2, 4.5, abs(transformed.x));
+      transformed.y += sin(uTime * 0.92 + aCruiserPhase - 0.8) * 0.35 * pecMask;`,
+    );
+  };
+
+  material.needsUpdate = true;
+}
+
+/**
+ * Giant Oarfish sinusoidal ribbon undulation shader.
+ */
+export function applyOarfishSwimShader(
+  material: THREE.MeshStandardMaterial,
+  uniforms: MegafaunaUniforms,
+): void {
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey?.bind(material);
+  const tag = 'oarfish-swim-v1';
+
+  material.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|${tag}` : tag;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
+    shader.uniforms.uTime = uniforms.uTime;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uTime;
+      attribute float aCruiserPhase;`,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      float oarMask = clamp((4.5 - transformed.z) / 9.5, 0.0, 1.0);
+      float oarWave = sin(uTime * 2.1 + aCruiserPhase + transformed.z * 0.85);
+      transformed.x += oarWave * 0.52 * mix(0.15, 1.0, oarMask);`,
+    );
+  };
+
+  material.needsUpdate = true;
+}
+
+/**
+ * Giant Squid mantle jet pulse + sweeping tentacle wave + faint HDR bioluminescent shimmer.
+ */
+export function applyGiantSquidShader(
+  material: THREE.MeshStandardMaterial,
+  uniforms: MegafaunaUniforms,
+): void {
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey?.bind(material);
+  const tag = 'giant-squid-v1';
+
+  material.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|${tag}` : tag;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
+    shader.uniforms.uTime = uniforms.uTime;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uTime;
+      attribute float aCruiserPhase;
+      varying float vGsPhase;
+      varying vec3 vGsLocal;`,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      vGsPhase = aCruiserPhase;
+      vGsLocal = transformed;
+      float tentacleMask = clamp((-0.2 - transformed.z) / 4.8, 0.0, 1.0);
+      transformed.x += sin(uTime * 2.2 + aCruiserPhase + transformed.z * 1.1) * 0.42 * tentacleMask;
+      transformed.y += cos(uTime * 1.8 + aCruiserPhase + transformed.z * 0.9) * 0.34 * tentacleMask;`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uTime;
+      varying float vGsPhase;
+      varying vec3 vGsLocal;`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      float shimmer = 0.5 + 0.5 * sin(uTime * 2.4 + vGsPhase + vGsLocal.z * 1.8);
+      totalEmissiveRadiance += vec3(0.45, 0.14, 0.92) * shimmer * 0.85;`,
+    );
+  };
+
+  material.needsUpdate = true;
+}
+
+/**
+ * Dumbo Octopus flapping ear-fin vertex animation shader.
+ */
+export function applyDumboOctopusShader(
+  material: THREE.MeshStandardMaterial,
+  uniforms: MegafaunaUniforms,
+): void {
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey?.bind(material);
+  const tag = 'dumbo-octopus-v1';
+
+  material.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|${tag}` : tag;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
+    shader.uniforms.uTime = uniforms.uTime;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uTime;
+      attribute float aCruiserPhase;`,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      float earMask = smoothstep(0.32, 0.85, abs(transformed.x)) * smoothstep(-0.2, 0.3, transformed.y);
+      transformed.y += sin(uTime * 2.8 + aCruiserPhase) * 0.24 * earMask;`,
+    );
+  };
+
+  material.needsUpdate = true;
 }

@@ -1,13 +1,22 @@
 import * as THREE from 'three';
-import type { ZoneId } from '../sim/zones';
+import { createBiomeSample, sampleBiomeAt } from '../sim/terrainMath';
+import { mapYToDisplayDepth, type ZoneId } from '../sim/zones';
 import { FishSystem } from '../entities/FishSystem';
+import { InkCloudSystem } from '../entities/InkCloudSystem';
 import { InspectRegistry, SPECIES_CATALOG, type SpeciesInfo } from '../entities/InspectRegistry';
 import { JellyfishSystem } from '../entities/JellyfishSystem';
 import { MegafaunaSystem } from '../entities/MegafaunaSystem';
+import { createSonarPulseUniforms, type SonarPulseUniforms } from '../shaders/sonar.glsl';
 import { AtmosphereSystem } from '../world/AtmosphereSystem';
 import { BioluminescenceSystem } from '../world/BioluminescenceSystem';
 import { HydrothermalVents } from '../world/HydrothermalVents';
+import {
+  LandmarksSystem,
+  getNearestLandmark,
+  type LandmarkInfo,
+} from '../world/LandmarksSystem';
 import { MarineSnow } from '../world/MarineSnow';
+import { PointsOfInterest } from '../world/PointsOfInterest';
 import { ReefSystem } from '../world/ReefSystem';
 import { TerrainSystem } from '../world/TerrainSystem';
 import { WaterSurface } from '../world/WaterSurface';
@@ -26,8 +35,16 @@ export interface HudSnapshot {
   ready: boolean;
   diveStarted: boolean;
   depthMeters: number;
+  displayDepthMeters: number;
   zoneName: string;
   zoneId: ZoneId;
+  biomeName: string;
+  worldX: number;
+  worldZ: number;
+  boostActive: boolean;
+  homeBearingDeg: number;
+  homeDistanceMeters: number;
+  nearestPoiPing: { name: string; bearingDeg: number; distanceMeters: number } | null;
   headingDeg: number;
   flashlightOn: boolean;
   hoveredTargetName: string | null;
@@ -45,6 +62,8 @@ export interface HudSnapshot {
 const HUD_INTERVAL_SEC = 1 / 12;
 const HOVER_INTERVAL_SEC = 0.1;
 const CLICK_MOVE_THRESHOLD_PX = 5;
+const FLOATING_ORIGIN_THRESHOLD = 1500;
+const POI_PING_DURATION_SEC = 5.0;
 
 export class OceanEngine {
   private readonly renderer: THREE.WebGLRenderer;
@@ -57,9 +76,12 @@ export class OceanEngine {
 
   private readonly terrain: TerrainSystem;
   private readonly reef: ReefSystem;
+  private readonly landmarks: LandmarksSystem;
+  private readonly pointsOfInterest: PointsOfInterest;
   private readonly fish: FishSystem;
   private readonly jellyfish: JellyfishSystem;
   private readonly megafauna: MegafaunaSystem;
+  private readonly inkClouds: InkCloudSystem;
   private readonly bioluminescence: BioluminescenceSystem;
   private readonly vents: HydrothermalVents;
   private readonly waterSurface: WaterSurface;
@@ -67,6 +89,26 @@ export class OceanEngine {
   private readonly marineSnow: MarineSnow;
   private readonly cameraController: CameraController;
   private readonly inspectRegistry: InspectRegistry;
+  private readonly sonarUniforms: SonarPulseUniforms;
+  private sonarWaveActive = false;
+  private sonarWaveAge = 0;
+
+  private readonly biomeSample = createBiomeSample();
+  private readonly camForward = new THREE.Vector3(0, 0, -1);
+  private readonly poiInfo: LandmarkInfo = {
+    cellX: 0,
+    cellZ: 0,
+    kind: 'sea_arch',
+    name: 'Natural Sea Arch',
+    worldX: 0,
+    worldY: -20,
+    worldZ: 0,
+    distSq: 0,
+  };
+  private worldOriginX = 0;
+  private worldOriginZ = 0;
+  private poiPingTimer = 0;
+  private activePoiPing: { name: string; bearingDeg: number; distanceMeters: number } | null = null;
 
   private readonly prefs: UserPreferences;
   private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -111,8 +153,16 @@ export class OceanEngine {
       ready: false,
       diveStarted: false,
       depthMeters: 0,
+      displayDepthMeters: 0,
       zoneName: 'Sunlight Zone',
       zoneId: 'sunlight',
+      biomeName: 'Coral Atoll',
+      worldX: 0,
+      worldZ: 54,
+      boostActive: false,
+      homeBearingDeg: 0,
+      homeDistanceMeters: 54,
+      nearestPoiPing: null,
       headingDeg: 0,
       flashlightOn: false,
       hoveredTargetName: null,
@@ -148,11 +198,19 @@ export class OceanEngine {
     this.audio.setMuted(this.prefs.audioMuted);
     this.audio.setVolume(this.prefs.audioVolume);
 
-    this.terrain = new TerrainSystem();
-    this.scene.add(this.terrain.mesh);
+    this.sonarUniforms = createSonarPulseUniforms();
+
+    this.terrain = new TerrainSystem(0, 54, this.sonarUniforms);
+    this.scene.add(this.terrain.group);
 
     this.reef = new ReefSystem();
     this.scene.add(this.reef.group);
+
+    this.landmarks = new LandmarksSystem(0, 54);
+    this.scene.add(this.landmarks.group);
+
+    this.pointsOfInterest = new PointsOfInterest(this.sonarUniforms);
+    this.scene.add(this.pointsOfInterest.group);
 
     this.fish = new FishSystem();
     this.scene.add(this.fish.group);
@@ -160,8 +218,11 @@ export class OceanEngine {
     this.jellyfish = new JellyfishSystem();
     this.scene.add(this.jellyfish.group);
 
-    this.megafauna = new MegafaunaSystem();
+    this.megafauna = new MegafaunaSystem(this.sonarUniforms);
     this.scene.add(this.megafauna.group);
+
+    this.inkClouds = new InkCloudSystem();
+    this.scene.add(this.inkClouds.points);
 
     this.vents = new HydrothermalVents();
     this.scene.add(this.vents.group);
@@ -200,6 +261,12 @@ export class OceanEngine {
     }
     for (const target of this.vents.getInspectableTargets()) {
       this.inspectRegistry.register(target, SPECIES_CATALOG.hydrothermalVent);
+    }
+    for (const target of this.landmarks.getInspectableTargets()) {
+      this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
+    }
+    for (const target of this.pointsOfInterest.getInspectableTargets()) {
+      this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
     }
 
     this.postProcessing = new PostProcessing(
@@ -320,6 +387,29 @@ export class OceanEngine {
   public triggerSonar(): void {
     if (this.disposed) return;
     if (this.audio.triggerSonar()) {
+      const worldX = this.camera.position.x + this.worldOriginX;
+      const worldZ = this.camera.position.z + this.worldOriginZ;
+      getNearestLandmark(worldX, worldZ, this.poiInfo);
+      const dx = this.poiInfo.worldX - worldX;
+      const dz = this.poiInfo.worldZ - worldZ;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      // Bearing: 0 = North (-Z), 90 = East (+X)
+      let deg = THREE.MathUtils.radToDeg(Math.atan2(dx, -dz));
+      if (deg < 0) deg += 360;
+      this.activePoiPing = {
+        name: this.poiInfo.name,
+        bearingDeg: deg,
+        distanceMeters: Math.round(dist),
+      };
+      this.poiPingTimer = POI_PING_DURATION_SEC;
+
+      // Trigger synchronized 3D cyan sonar pulse
+      this.sonarUniforms.uSonarOrigin.value.copy(this.camera.position);
+      this.sonarUniforms.uSonarRadius.value = 0;
+      this.sonarUniforms.uSonarStrength.value = 1.0;
+      this.sonarWaveActive = true;
+      this.sonarWaveAge = 0;
+
       const depthMeters = Math.max(0, -this.camera.position.y);
       this.pushHudSnapshot(depthMeters);
     }
@@ -388,6 +478,10 @@ export class OceanEngine {
       this.toggleFlashlight();
     } else if (e.code === 'KeyG') {
       this.triggerSonar();
+    } else if (e.code === 'KeyV') {
+      this.cameraController.toggleCruiseBoost();
+      const depthMeters = Math.max(0, -this.camera.position.y);
+      this.pushHudSnapshot(depthMeters);
     } else if (e.code === 'KeyI' && this.cameraController.isPointerLocked) {
       this.inspectAt(0, 0);
     } else if (e.code === 'KeyX' || e.code === 'Backspace') {
@@ -462,11 +556,27 @@ export class OceanEngine {
   }
 
   private pushHudSnapshot(depthMeters: number): void {
+    const worldX = this.camera.position.x + this.worldOriginX;
+    const worldZ = this.camera.position.z + this.worldOriginZ;
+    const homeDx = -worldX;
+    const homeDz = -worldZ;
+    const homeDist = Math.sqrt(homeDx * homeDx + homeDz * homeDz);
+    let homeBearing = THREE.MathUtils.radToDeg(Math.atan2(homeDx, -homeDz));
+    if (homeBearing < 0) homeBearing += 360;
+
     this.hudSnapshot.ready = this.ready;
     this.hudSnapshot.diveStarted = this.diveStarted;
     this.hudSnapshot.depthMeters = depthMeters;
+    this.hudSnapshot.displayDepthMeters = mapYToDisplayDepth(this.camera.position.y);
     this.hudSnapshot.zoneName = this.atmosphere.zoneName;
     this.hudSnapshot.zoneId = this.atmosphere.zoneId;
+    this.hudSnapshot.biomeName = this.biomeSample.biomeName;
+    this.hudSnapshot.worldX = Math.round(worldX);
+    this.hudSnapshot.worldZ = Math.round(worldZ);
+    this.hudSnapshot.boostActive = this.cameraController.isBoostActive;
+    this.hudSnapshot.homeBearingDeg = homeBearing;
+    this.hudSnapshot.homeDistanceMeters = Math.round(homeDist);
+    this.hudSnapshot.nearestPoiPing = this.activePoiPing;
     this.hudSnapshot.headingDeg = this.cameraController.headingDeg;
     this.hudSnapshot.flashlightOn = this.cameraController.isFlashlightOn;
     this.hudSnapshot.hoveredTargetName = this.hoveredTarget ? this.hoveredTarget.commonName : null;
@@ -490,21 +600,109 @@ export class OceanEngine {
     if (document.hidden) return;
 
     this.elapsedTime += dt;
-    this.cameraController.update(dt);
+    this.cameraController.update(dt, this.worldOriginX, this.worldOriginZ);
 
+    // Floating-origin rebasing for zero Float32 jitter at any horizontal distance
+    if (
+      Math.abs(this.camera.position.x) > FLOATING_ORIGIN_THRESHOLD ||
+      Math.abs(this.camera.position.z) > FLOATING_ORIGIN_THRESHOLD
+    ) {
+      const dx = this.camera.position.x;
+      const dz = this.camera.position.z;
+      this.worldOriginX += dx;
+      this.worldOriginZ += dz;
+      this.camera.position.x = 0;
+      this.camera.position.z = 0;
+      this.terrain.shiftOrigin(dx, dz);
+      this.reef.shiftOrigin(dx, dz);
+      this.landmarks.shiftOrigin(dx, dz);
+      this.pointsOfInterest.shiftOrigin(dx, dz);
+      this.inkClouds.shiftOrigin(dx, dz);
+      this.vents.shiftOrigin(dx, dz);
+      this.fish.shiftOrigin(dx, dz);
+      this.jellyfish.shiftOrigin(dx, dz);
+      this.megafauna.shiftOrigin(dx, dz);
+      this.sonarUniforms.uSonarOrigin.value.x -= dx;
+      this.sonarUniforms.uSonarOrigin.value.z -= dz;
+    }
+
+    if (this.sonarWaveActive) {
+      this.sonarWaveAge += dt;
+      const t = this.sonarWaveAge / 3.5;
+      if (t >= 1.0) {
+        this.sonarWaveActive = false;
+        this.sonarUniforms.uSonarStrength.value = 0;
+      } else {
+        this.sonarUniforms.uSonarRadius.value = t * 145.0;
+        this.sonarUniforms.uSonarStrength.value = 1.0 - t;
+      }
+    }
+
+    if (this.poiPingTimer > 0) {
+      this.poiPingTimer -= dt;
+      if (this.poiPingTimer <= 0) {
+        this.poiPingTimer = 0;
+        this.activePoiPing = null;
+      }
+    }
+
+    const worldX = this.camera.position.x + this.worldOriginX;
+    const worldZ = this.camera.position.z + this.worldOriginZ;
     const depthMeters = Math.max(0, -this.camera.position.y);
-    this.atmosphere.update(depthMeters);
-    this.terrain.update(this.elapsedTime);
-    this.reef.update(this.elapsedTime);
-    this.fish.update(dt, this.elapsedTime, this.camera.position);
-    this.jellyfish.update(dt, this.elapsedTime);
-    this.megafauna.update(dt, this.elapsedTime, this.camera.position);
+
+    this.camera.getWorldDirection(this.camForward);
+    const fwdX = this.camForward.x;
+    const fwdZ = this.camForward.z;
+
+    sampleBiomeAt(worldX, worldZ, this.biomeSample);
+    this.atmosphere.update(depthMeters, this.biomeSample.weights);
+    this.terrain.update(this.elapsedTime, worldX, worldZ, this.worldOriginX, this.worldOriginZ);
+    this.landmarks.update(this.elapsedTime, worldX, worldZ, this.worldOriginX, this.worldOriginZ);
+    this.reef.update(this.elapsedTime, worldX, worldZ, this.worldOriginX, this.worldOriginZ);
+    this.megafauna.update(
+      dt,
+      this.elapsedTime,
+      this.camera.position,
+      this.cameraController.isFlashlightOn,
+      this.inkClouds,
+      fwdX,
+      fwdZ,
+      this.worldOriginX,
+      this.worldOriginZ,
+    );
+    this.inkClouds.update(dt);
+    this.fish.update(
+      dt,
+      this.elapsedTime,
+      this.camera.position,
+      this.megafauna.sharkPositions,
+      this.megafauna.sharkCount,
+      fwdX,
+      fwdZ,
+      this.worldOriginX,
+      this.worldOriginZ,
+    );
+    this.jellyfish.update(
+      dt,
+      this.elapsedTime,
+      this.camera.position.x,
+      this.camera.position.z,
+      fwdX,
+      fwdZ,
+      this.worldOriginX,
+      this.worldOriginZ,
+    );
     this.vents.update(this.elapsedTime);
+    this.audio.maybePlayWhaleSong(this.megafauna.getClosestWhaleDistance(this.camera.position));
     this.waterSurface.update(
       this.elapsedTime,
       depthMeters,
       this.atmosphere.fog.color,
       this.atmosphere.fog.density,
+      this.camera.position.x,
+      this.camera.position.z,
+      this.worldOriginX,
+      this.worldOriginZ,
     );
     this.marineSnow.update(dt, this.camera.position, this.atmosphere.marineSnowOpacity);
     this.bioluminescence.update(this.elapsedTime, this.camera.position, this.cameraController.speed);
@@ -567,10 +765,13 @@ export class OceanEngine {
     this.marineSnow.dispose();
     this.waterSurface.dispose();
     this.vents.dispose();
+    this.inkClouds.dispose();
     this.megafauna.dispose();
     this.jellyfish.dispose();
     this.fish.dispose();
     this.reef.dispose();
+    this.pointsOfInterest.dispose();
+    this.landmarks.dispose();
     this.terrain.dispose();
     this.atmosphere.dispose();
     this.postProcessing.dispose();

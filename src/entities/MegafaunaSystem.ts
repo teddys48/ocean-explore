@@ -2,13 +2,19 @@ import * as THREE from 'three';
 import { CruiserSimulation } from '../sim/cruisers';
 import {
   applyAnglerfishShader,
+  applyDumboOctopusShader,
+  applyGiantSquidShader,
   applyMantaSwimShader,
+  applyOarfishSwimShader,
   applySharkSwimShader,
   applySquidBiolumShader,
   applyTurtleSwimShader,
+  applyWhaleSwimShader,
   createSiphonophoreMaterial,
   type MegafaunaUniforms,
 } from '../shaders/megafauna.glsl';
+import { applySonarPulse, type SonarPulseUniforms } from '../shaders/sonar.glsl';
+import type { InkCloudSystem } from './InkCloudSystem';
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -28,7 +34,11 @@ export type MegafaunaSpeciesKey =
   | 'greyReefShark'
   | 'fireflySquid'
   | 'humpbackAnglerfish'
-  | 'giantSiphonophore';
+  | 'giantSiphonophore'
+  | 'humpbackWhale'
+  | 'giantOarfish'
+  | 'giantSquid'
+  | 'dumboOctopus';
 
 /**
  * Merges non-indexed BufferGeometries preserving position, normal, and optional custom float attribute.
@@ -291,6 +301,137 @@ function buildSiphonophoreGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+/**
+ * 6: Humpback Whale (+Z snout, +Y dorsal hump, wide tail fluke & long pectoral fins).
+ */
+function buildWhaleGeometry(): THREE.BufferGeometry {
+  const parts: Array<{ geometry: THREE.BufferGeometry }> = [];
+
+  const body = new THREE.SphereGeometry(2.1, 20, 14);
+  body.scale(0.95, 0.85, 3.8);
+  parts.push({ geometry: body });
+
+  // Head/rostrum taper (+Z)
+  const head = new THREE.SphereGeometry(1.5, 14, 10);
+  head.scale(0.95, 0.65, 2.2);
+  head.translate(0, 0.1, 5.2);
+  parts.push({ geometry: head });
+
+  // Long signature pectoral fins
+  for (const side of [-1, 1]) {
+    const pec = new THREE.BoxGeometry(4.6, 0.28, 1.35);
+    pec.rotateY(side * -0.42);
+    pec.rotateZ(side * -0.14);
+    pec.translate(side * 3.1, -0.55, 2.1);
+    parts.push({ geometry: pec });
+  }
+
+  // Small dorsal ridge hump
+  const dorsal = new THREE.ConeGeometry(0.55, 0.9, 5);
+  dorsal.scale(0.35, 1.0, 1.8);
+  dorsal.rotateX(-0.35);
+  dorsal.translate(0, 1.75, -2.4);
+  parts.push({ geometry: dorsal });
+
+  // Wide horizontal tail fluke (-Z)
+  const fluke = new THREE.BoxGeometry(5.6, 0.22, 1.9);
+  fluke.scale(1.0, 1.0, 0.85);
+  fluke.translate(0, 0.05, -7.8);
+  parts.push({ geometry: fluke });
+
+  const merged = mergeGeometriesWithMask(parts);
+  parts.forEach((p) => p.geometry.dispose());
+  return merged;
+}
+
+/**
+ * 7: Giant Oarfish (+Z head, elongated metallic-silver ribbon 10m along Z).
+ */
+function buildOarfishGeometry(): THREE.BufferGeometry {
+  const parts: Array<{ geometry: THREE.BufferGeometry }> = [];
+
+  const ribbon = new THREE.BoxGeometry(0.22, 0.62, 10.2);
+  parts.push({ geometry: ribbon });
+
+  // Crimson dorsal crest along top
+  const crest = new THREE.BoxGeometry(0.1, 0.34, 9.6);
+  crest.translate(0, 0.44, -0.1);
+  parts.push({ geometry: crest });
+
+  // Head crown rays (+Z)
+  const crown = new THREE.ConeGeometry(0.28, 1.15, 5);
+  crown.scale(0.22, 1.0, 1.0);
+  crown.rotateX(-0.55);
+  crown.translate(0, 0.68, 4.95);
+  parts.push({ geometry: crown });
+
+  const merged = mergeGeometriesWithMask(parts);
+  parts.forEach((p) => p.geometry.dispose());
+  return merged;
+}
+
+/**
+ * 8: Giant Squid (+Z mantle, -Z sweeping tentacles).
+ */
+function buildGiantSquidGeometry(): THREE.BufferGeometry {
+  const parts: Array<{ geometry: THREE.BufferGeometry }> = [];
+
+  const mantle = new THREE.ConeGeometry(0.75, 4.2, 12);
+  mantle.rotateX(Math.PI * 0.5);
+  mantle.translate(0, 0, 1.6);
+  parts.push({ geometry: mantle });
+
+  for (const side of [-1, 1]) {
+    const fin = new THREE.ConeGeometry(0.65, 1.6, 4);
+    fin.scale(0.24, 0.24, 1.0);
+    fin.rotateZ(side * Math.PI * 0.5);
+    fin.translate(side * 0.62, 0, 2.2);
+    parts.push({ geometry: fin });
+  }
+
+  // Sweeping tentacles (-Z)
+  for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * Math.PI * 2;
+    const len = i < 2 ? 6.2 : 3.8;
+    const arm = new THREE.ConeGeometry(0.11, len, 5);
+    arm.rotateX(-Math.PI * 0.5);
+    arm.translate(Math.cos(angle) * 0.36, Math.sin(angle) * 0.36, -0.4 - len * 0.5);
+    parts.push({ geometry: arm });
+  }
+
+  const merged = mergeGeometriesWithMask(parts);
+  parts.forEach((p) => p.geometry.dispose());
+  return merged;
+}
+
+/**
+ * 9: Dumbo Octopus (+Z forward, +Y bell with charming lateral ear fins).
+ */
+function buildDumboOctopusGeometry(): THREE.BufferGeometry {
+  const parts: Array<{ geometry: THREE.BufferGeometry }> = [];
+
+  const bell = new THREE.SphereGeometry(0.58, 14, 10);
+  bell.scale(1.0, 0.92, 1.05);
+  parts.push({ geometry: bell });
+
+  // Webbed skirt base
+  const skirt = new THREE.ConeGeometry(0.76, 0.48, 10);
+  skirt.translate(0, -0.32, 0);
+  parts.push({ geometry: skirt });
+
+  // Signature flapping ear fins
+  for (const side of [-1, 1]) {
+    const ear = new THREE.SphereGeometry(0.28, 10, 8);
+    ear.scale(1.75, 0.22, 0.72);
+    ear.translate(side * 0.62, 0.24, 0.05);
+    parts.push({ geometry: ear });
+  }
+
+  const merged = mergeGeometriesWithMask(parts);
+  parts.forEach((p) => p.geometry.dispose());
+  return merged;
+}
+
 interface MegafaunaBatch {
   mesh: THREE.InstancedMesh;
   geometry: THREE.BufferGeometry;
@@ -302,18 +443,32 @@ interface MegafaunaBatch {
 export class MegafaunaSystem {
   public readonly group = new THREE.Group();
   private readonly sim: CruiserSimulation;
-  private readonly uniforms: MegafaunaUniforms = { uTime: { value: 0 } };
+  private readonly uniforms: MegafaunaUniforms = {
+    uTime: { value: 0 },
+    uAnglerLightDim: { value: 1.0 },
+  };
   private readonly batches: MegafaunaBatch[] = [];
+  private readonly inkCooldowns: Float32Array;
+  private readonly sharkIndices: Int32Array;
+  private readonly whaleIndices: Int32Array;
+  public readonly sharkPositions: Float32Array;
+  public readonly sharkCount: number;
 
-  constructor() {
+  constructor(sonarUniforms?: SonarPulseUniforms) {
     this.group.name = 'MegafaunaSystem';
     this.sim = new CruiserSimulation();
+    this.inkCooldowns = new Float32Array(this.sim.totalCount);
 
-    // Group cruiser indices by speciesIndex
-    const speciesLists: number[][] = [[], [], [], [], [], []];
+    // Group cruiser indices by speciesIndex (0..9)
+    const speciesLists: number[][] = [[], [], [], [], [], [], [], [], [], []];
     for (let i = 0; i < this.sim.totalCount; i++) {
       speciesLists[this.sim.speciesIndices[i]].push(i);
     }
+
+    this.sharkIndices = Int32Array.from(speciesLists[2]);
+    this.sharkCount = this.sharkIndices.length;
+    this.sharkPositions = new Float32Array(this.sharkCount * 3);
+    this.whaleIndices = Int32Array.from(speciesLists[6]);
 
     const mantaMat = new THREE.MeshStandardMaterial({
       color: 0x2c3c52,
@@ -322,6 +477,7 @@ export class MegafaunaSystem {
       side: THREE.DoubleSide,
     });
     applyMantaSwimShader(mantaMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(mantaMat, sonarUniforms);
 
     const turtleMat = new THREE.MeshStandardMaterial({
       color: 0x4b6e49,
@@ -329,6 +485,7 @@ export class MegafaunaSystem {
       metalness: 0.06,
     });
     applyTurtleSwimShader(turtleMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(turtleMat, sonarUniforms);
 
     const sharkMat = new THREE.MeshStandardMaterial({
       color: 0x6f7e8e,
@@ -336,6 +493,7 @@ export class MegafaunaSystem {
       metalness: 0.22,
     });
     applySharkSwimShader(sharkMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(sharkMat, sonarUniforms);
 
     const squidMat = new THREE.MeshStandardMaterial({
       color: 0x243a5c,
@@ -345,6 +503,7 @@ export class MegafaunaSystem {
       metalness: 0.18,
     });
     applySquidBiolumShader(squidMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(squidMat, sonarUniforms);
 
     const anglerMat = new THREE.MeshStandardMaterial({
       color: 0x1b1614,
@@ -352,8 +511,45 @@ export class MegafaunaSystem {
       metalness: 0.1,
     });
     applyAnglerfishShader(anglerMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(anglerMat, sonarUniforms);
 
     const siphonophoreMat = createSiphonophoreMaterial(this.uniforms);
+
+    const whaleMat = new THREE.MeshStandardMaterial({
+      color: 0x263547,
+      roughness: 0.56,
+      metalness: 0.1,
+    });
+    applyWhaleSwimShader(whaleMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(whaleMat, sonarUniforms);
+
+    const oarfishMat = new THREE.MeshStandardMaterial({
+      color: 0xc8d4e3,
+      roughness: 0.24,
+      metalness: 0.72,
+    });
+    applyOarfishSwimShader(oarfishMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(oarfishMat, sonarUniforms);
+
+    const giantSquidMat = new THREE.MeshStandardMaterial({
+      color: 0x5c2330,
+      emissive: 0x1a0814,
+      emissiveIntensity: 0.38,
+      roughness: 0.38,
+      metalness: 0.16,
+    });
+    applyGiantSquidShader(giantSquidMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(giantSquidMat, sonarUniforms);
+
+    const dumboMat = new THREE.MeshStandardMaterial({
+      color: 0xd9a7b8,
+      emissive: 0x2b101a,
+      emissiveIntensity: 0.22,
+      roughness: 0.65,
+      metalness: 0.04,
+    });
+    applyDumboOctopusShader(dumboMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(dumboMat, sonarUniforms);
 
     const specs: Array<{
       name: string;
@@ -397,6 +593,30 @@ export class MegafaunaSystem {
         geometry: buildSiphonophoreGeometry(),
         material: siphonophoreMat,
       },
+      {
+        name: 'HumpbackWhaleCruisers',
+        speciesKey: 'humpbackWhale',
+        geometry: buildWhaleGeometry(),
+        material: whaleMat,
+      },
+      {
+        name: 'GiantOarfishCruisers',
+        speciesKey: 'giantOarfish',
+        geometry: buildOarfishGeometry(),
+        material: oarfishMat,
+      },
+      {
+        name: 'GiantSquidCruisers',
+        speciesKey: 'giantSquid',
+        geometry: buildGiantSquidGeometry(),
+        material: giantSquidMat,
+      },
+      {
+        name: 'DumboOctopusCruisers',
+        speciesKey: 'dumboOctopus',
+        geometry: buildDumboOctopusGeometry(),
+        material: dumboMat,
+      },
     ];
 
     for (let s = 0; s < specs.length; s++) {
@@ -439,6 +659,10 @@ export class MegafaunaSystem {
     this.syncMatrices();
   }
 
+  public shiftOrigin(dx: number, dz: number): void {
+    this.sim.shiftOrigin(dx, dz);
+  }
+
   public setDensityScale(scale: number): void {
     const clamped = Math.max(0.25, Math.min(1, scale));
     for (let b = 0; b < this.batches.length; b++) {
@@ -449,10 +673,79 @@ export class MegafaunaSystem {
     }
   }
 
-  public update(dt: number, elapsedTime: number, cameraPos: THREE.Vector3): void {
+  public update(
+    dt: number,
+    elapsedTime: number,
+    cameraPos: THREE.Vector3,
+    flashlightOn = false,
+    inkClouds?: InkCloudSystem,
+    fwdX = 0,
+    fwdZ = -1,
+    worldOriginX = 0,
+    worldOriginZ = 0,
+  ): void {
     this.uniforms.uTime.value = elapsedTime;
-    this.sim.update(dt, elapsedTime, cameraPos.x, cameraPos.y, cameraPos.z);
+    // Anglerfish light sensitivity: dims slightly under dive flashlight, brighter in pitch dark
+    const targetDim = flashlightOn ? 0.58 : 1.25;
+    this.uniforms.uAnglerLightDim.value +=
+      (targetDim - this.uniforms.uAnglerLightDim.value) * Math.min(1, dt * 3.0);
+
+    this.sim.update(
+      dt,
+      elapsedTime,
+      cameraPos.x,
+      cameraPos.y,
+      cameraPos.z,
+      fwdX,
+      fwdZ,
+      worldOriginX,
+      worldOriginZ,
+    );
+
+    // Sync zero-allocation shark position buffer for fish bait-ball reaction
+    for (let i = 0; i < this.sharkCount; i++) {
+      const idx = this.sharkIndices[i];
+      const i3 = idx * 3;
+      this.sharkPositions[i * 3] = this.sim.positions[i3];
+      this.sharkPositions[i * 3 + 1] = this.sim.positions[i3 + 1];
+      this.sharkPositions[i * 3 + 2] = this.sim.positions[i3 + 2];
+    }
+
+    // Defensive squid ink clouds (Firefly Squid = speciesIndex 3, Giant Squid = speciesIndex 8)
+    if (inkClouds) {
+      for (let i = 0; i < this.sim.totalCount; i++) {
+        if (this.inkCooldowns[i] > 0) {
+          this.inkCooldowns[i] -= dt;
+          continue;
+        }
+        const sp = this.sim.speciesIndices[i];
+        if (sp !== 3 && sp !== 8) continue;
+        const i3 = i * 3;
+        const dx = this.sim.positions[i3] - cameraPos.x;
+        const dy = this.sim.positions[i3 + 1] - cameraPos.y;
+        const dz = this.sim.positions[i3 + 2] - cameraPos.z;
+        if (dx * dx + dy * dy + dz * dz < 42.25) {
+          // 6.5m trigger radius
+          inkClouds.emitPuff(this.sim.positions[i3], this.sim.positions[i3 + 1], this.sim.positions[i3 + 2]);
+          this.inkCooldowns[i] = 12.0;
+        }
+      }
+    }
+
     this.syncMatrices();
+  }
+
+  public getClosestWhaleDistance(cameraPos: THREE.Vector3): number {
+    let bestSq = Infinity;
+    for (let i = 0; i < this.whaleIndices.length; i++) {
+      const i3 = this.whaleIndices[i] * 3;
+      const dx = this.sim.positions[i3] - cameraPos.x;
+      const dy = this.sim.positions[i3 + 1] - cameraPos.y;
+      const dz = this.sim.positions[i3 + 2] - cameraPos.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestSq) bestSq = dSq;
+    }
+    return bestSq < Infinity ? Math.sqrt(bestSq) : Infinity;
   }
 
   private syncMatrices(): void {

@@ -262,6 +262,8 @@ const DIVER_AVOID_RADIUS = 5.5;
 const DIVER_AVOID_RADIUS_SQ = DIVER_AVOID_RADIUS * DIVER_AVOID_RADIUS;
 const DIVER_AVOID_STRENGTH = 14.0;
 const MAX_NEIGHBOR_SAMPLES = 24;
+const SCHOOL_WRAP_DIST = 190;
+const SCHOOL_WRAP_DIST_SQ = SCHOOL_WRAP_DIST * SCHOOL_WRAP_DIST;
 
 function createRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -289,6 +291,10 @@ export class BoidsSimulation {
   public readonly speciesIndices: Uint8Array;
 
   private readonly schoolPhaseOffsets: Float32Array;
+  private readonly schoolAnchorX: Float32Array;
+  private readonly schoolAnchorY: Float32Array;
+  private readonly schoolAnchorZ: Float32Array;
+  private readonly rng: () => number;
   private elapsedTime = 0;
 
   constructor(configs: readonly SchoolConfig[] = DEFAULT_SCHOOL_CONFIGS, seed = 20261222) {
@@ -310,13 +316,20 @@ export class BoidsSimulation {
     this.scales = new Float32Array(total);
     this.speciesIndices = new Uint8Array(total);
     this.schoolPhaseOffsets = new Float32Array(slices.length);
+    this.schoolAnchorX = new Float32Array(slices.length);
+    this.schoolAnchorY = new Float32Array(slices.length);
+    this.schoolAnchorZ = new Float32Array(slices.length);
 
-    const rng = createRng(seed);
+    this.rng = createRng(seed);
+    const rng = this.rng;
 
     for (let s = 0; s < slices.length; s++) {
       const slice = slices[s];
       const cfg = slice.config;
       this.schoolPhaseOffsets[s] = rng() * Math.PI * 2;
+      this.schoolAnchorX[s] = cfg.anchorX;
+      this.schoolAnchorY[s] = cfg.anchorY;
+      this.schoolAnchorZ[s] = cfg.anchorZ;
 
       for (let local = 0; local < slice.count; local++) {
         const idx = slice.startIndex + local;
@@ -352,7 +365,87 @@ export class BoidsSimulation {
     }
   }
 
-  public update(dt: number, camX: number, camY: number, camZ: number): void {
+  public shiftOrigin(dx: number, dz: number): void {
+    for (let s = 0; s < this.schools.length; s++) {
+      this.schoolAnchorX[s] -= dx;
+      this.schoolAnchorZ[s] -= dz;
+    }
+    const pos = this.positions;
+    for (let i = 0; i < this.totalCount; i++) {
+      const i3 = i * 3;
+      pos[i3] -= dx;
+      pos[i3 + 2] -= dz;
+    }
+  }
+
+  private wrapSchoolAhead(
+    s: number,
+    camX: number,
+    camZ: number,
+    fwdX: number,
+    fwdZ: number,
+    worldOriginX: number,
+    worldOriginZ: number,
+  ): void {
+    const slice = this.schools[s];
+    const cfg = slice.config;
+    const rng = this.rng;
+
+    const fwdLen = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ);
+    const baseAngle = fwdLen > 0.001 ? Math.atan2(fwdZ, fwdX) : -Math.PI * 0.5;
+    const spread = (rng() - 0.5) * Math.PI * 1.15;
+    const dist = 70 + rng() * 55;
+    const newAnchorX = camX + Math.cos(baseAngle + spread) * dist;
+    const newAnchorZ = camZ + Math.sin(baseAngle + spread) * dist;
+
+    const terrainY = getTerrainHeight(newAnchorX + worldOriginX, newAnchorZ + worldOriginZ);
+    const minSafeY = Math.max(cfg.minY, terrainY + TERRAIN_CLEARANCE_Y + 1.5);
+    const maxSafeY = Math.min(cfg.maxY, SURFACE_CEILING_Y - 0.5);
+    const newAnchorY =
+      minSafeY < maxSafeY ? minSafeY + rng() * (maxSafeY - minSafeY) : Math.min(SURFACE_CEILING_Y - 0.5, terrainY + 4.5);
+
+    this.schoolAnchorX[s] = newAnchorX;
+    this.schoolAnchorY[s] = newAnchorY;
+    this.schoolAnchorZ[s] = newAnchorZ;
+
+    const pos = this.positions;
+    const vel = this.velocities;
+    const start = slice.startIndex;
+    const end = start + slice.count;
+    for (let i = start; i < end; i++) {
+      const i3 = i * 3;
+      const angle = rng() * Math.PI * 2;
+      const r = Math.sqrt(rng()) * cfg.roamRadius * 0.65;
+      const x = newAnchorX + Math.cos(angle) * r;
+      const z = newAnchorZ + Math.sin(angle) * r;
+      const ty = getTerrainHeight(x + worldOriginX, z + worldOriginZ);
+      const minY = Math.max(cfg.minY, ty + TERRAIN_CLEARANCE_Y + 0.8);
+      const y = minY < maxSafeY ? minY + rng() * (maxSafeY - minY) : Math.min(SURFACE_CEILING_Y - 0.5, ty + 3.5);
+
+      pos[i3] = x;
+      pos[i3 + 1] = y;
+      pos[i3 + 2] = z;
+
+      const heading = rng() * Math.PI * 2;
+      const speed = cfg.minSpeed + rng() * (cfg.maxSpeed - cfg.minSpeed);
+      vel[i3] = Math.cos(heading) * speed;
+      vel[i3 + 1] = (rng() - 0.5) * 0.45;
+      vel[i3 + 2] = Math.sin(heading) * speed;
+    }
+  }
+
+  public update(
+    dt: number,
+    camX: number,
+    camY: number,
+    camZ: number,
+    sharkPositions?: Float32Array,
+    sharkCount = 0,
+    fwdX = 0,
+    fwdZ = -1,
+    worldOriginX = 0,
+    worldOriginZ = 0,
+  ): void {
     if (dt <= 0) return;
     this.elapsedTime += dt;
 
@@ -368,12 +461,19 @@ export class BoidsSimulation {
       const count = slice.count;
       const end = start + count;
 
+      // Wrap school anchor AND all members ahead of diver if left far behind
+      const adx = this.schoolAnchorX[s] - camX;
+      const adz = this.schoolAnchorZ[s] - camZ;
+      if (adx * adx + adz * adz > SCHOOL_WRAP_DIST_SQ) {
+        this.wrapSchoolAhead(s, camX, camZ, fwdX, fwdZ, worldOriginX, worldOriginZ);
+      }
+
       const phaseOffset = this.schoolPhaseOffsets[s];
       const driftAngle = t * cfg.driftSpeed + phaseOffset;
-      const targetX = cfg.anchorX + Math.cos(driftAngle) * cfg.driftRadius;
+      const targetX = this.schoolAnchorX[s] + Math.cos(driftAngle) * cfg.driftRadius;
       const targetY =
-        cfg.anchorY + Math.sin(driftAngle * 0.73 + 0.8) * Math.min(4.0, (cfg.maxY - cfg.minY) * 0.22);
-      const targetZ = cfg.anchorZ + Math.sin(driftAngle * 0.87) * cfg.driftRadius;
+        this.schoolAnchorY[s] + Math.sin(driftAngle * 0.73 + 0.8) * Math.min(4.0, (cfg.maxY - cfg.minY) * 0.22);
+      const targetZ = this.schoolAnchorZ[s] + Math.sin(driftAngle * 0.87) * cfg.driftRadius;
 
       const neighborRadSq = cfg.neighborRadius * cfg.neighborRadius;
       const sepRadSq = cfg.separationRadius * cfg.separationRadius;
@@ -472,8 +572,8 @@ export class BoidsSimulation {
           fy -= (py - SURFACE_CEILING_Y) * 6.0;
         }
 
-        // Terrain avoidance
-        const terrainY = getTerrainHeight(px, pz);
+        // Terrain avoidance (world coordinates)
+        const terrainY = getTerrainHeight(px + worldOriginX, pz + worldOriginZ);
         const clearance = py - (terrainY + TERRAIN_CLEARANCE_Y);
         if (clearance < 3.5) {
           const urgency = clearance < 0 ? 12.0 : (3.5 - clearance) * 2.6;
@@ -492,6 +592,32 @@ export class BoidsSimulation {
           fx += (dxCam / camDist) * strength;
           fy += (dyCam / camDist) * strength * 0.65;
           fz += (dzCam / camDist) * strength;
+        }
+
+        // Predator-prey bait ball scatter when sharks pass within ~15m
+        if (sharkPositions && sharkCount > 0) {
+          for (let sh = 0; sh < sharkCount; sh++) {
+            const s3 = sh * 3;
+            const dxS = px - sharkPositions[s3];
+            const dyS = py - sharkPositions[s3 + 1];
+            const dzS = pz - sharkPositions[s3 + 2];
+            const sDistSq = dxS * dxS + dyS * dyS + dzS * dzS;
+            if (sDistSq < 225.0 && sDistSq > 0.01) {
+              const sDist = Math.sqrt(sDistSq);
+              const sFalloff = 1 - sDist / 15.0;
+              const sForce = sFalloff * sFalloff * 24.0;
+              fx += (dxS / sDist) * sForce;
+              fy += (dyS / sDist) * sForce * 0.7;
+              fz += (dzS / sDist) * sForce;
+              // Tighten cohesion toward school center to mimic defensive bait ball
+              if (neighbors > 0) {
+                const invN = 1 / neighbors;
+                fx += (cohX * invN - px) * 1.1 * sFalloff;
+                fy += (cohY * invN - py) * 1.1 * sFalloff;
+                fz += (cohZ * invN - pz) * 1.1 * sFalloff;
+              }
+            }
+          }
         }
 
         // Gentle vertical damping so schools look sleek and horizontal
@@ -535,7 +661,7 @@ export class BoidsSimulation {
           ny = SURFACE_CEILING_Y;
           if (vel[i3 + 1] > 0) vel[i3 + 1] *= -0.4;
         }
-        const floorY = getTerrainHeight(nx, nz) + 1.0;
+        const floorY = getTerrainHeight(nx + worldOriginX, nz + worldOriginZ) + 1.0;
         if (ny < floorY) {
           ny = floorY;
           if (vel[i3 + 1] < 0) vel[i3 + 1] *= -0.4;

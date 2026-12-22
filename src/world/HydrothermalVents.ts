@@ -296,6 +296,11 @@ export class HydrothermalVents {
     this.group.add(this.plumePoints);
   }
 
+  public shiftOrigin(dx: number, dz: number): void {
+    this.group.position.x -= dx;
+    this.group.position.z -= dz;
+  }
+
   public getInspectableTargets(): THREE.Object3D[] {
     return [this.chimneyMesh, this.glowMesh];
   }

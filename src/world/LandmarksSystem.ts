@@ -1,0 +1,367 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { createBiomeSample, getTerrainHeight, sampleBiomeAt } from '../sim/terrainMath';
+
+export const MACRO_CELL_SIZE = 320;
+const ACTIVE_RADIUS_CELLS = 1; // 3x3 macro-cells around diver
+const MAX_CELLS = (ACTIVE_RADIUS_CELLS * 2 + 1) * (ACTIVE_RADIUS_CELLS * 2 + 1);
+
+export type LandmarkKind = 'sea_arch' | 'shipwreck' | 'brine_pool';
+
+export interface LandmarkInfo {
+  cellX: number;
+  cellZ: number;
+  kind: LandmarkKind;
+  name: string;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  distSq: number;
+}
+
+function hash2(ix: number, iz: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+const _queryBiome = createBiomeSample();
+
+/**
+ * Pure deterministic query returning the POI inside a given macro-cell.
+ */
+export function getLandmarkInCell(cellX: number, cellZ: number, out: LandmarkInfo): void {
+  const rx = hash2(cellX * 3 + 17, cellZ * 5 - 11);
+  const rz = hash2(cellX * 7 - 23, cellZ * 2 + 31);
+  const worldX = cellX * MACRO_CELL_SIZE + (rx - 0.5) * (MACRO_CELL_SIZE * 0.55);
+  const worldZ = cellZ * MACRO_CELL_SIZE + (rz - 0.5) * (MACRO_CELL_SIZE * 0.55);
+
+  sampleBiomeAt(worldX, worldZ, _queryBiome);
+  const y = _queryBiome.terrainY;
+
+  out.cellX = cellX;
+  out.cellZ = cellZ;
+  out.worldX = worldX;
+  out.worldY = y;
+  out.worldZ = worldZ;
+
+  if (_queryBiome.biomeId === 'abyssal_basin' || y < -110) {
+    out.kind = 'brine_pool';
+    out.name = 'Abyssal Brine Pool';
+  } else if (_queryBiome.biomeId === 'kelp_forest' || (y >= -42 && y <= -14 && rx > 0.45)) {
+    out.kind = 'shipwreck';
+    out.name = 'Sunken Shipwreck';
+  } else {
+    out.kind = 'sea_arch';
+    out.name = 'Natural Sea Arch';
+  }
+}
+
+/**
+ * Pure deterministic query writing the nearest landmark to (worldX, worldZ) into `out`.
+ */
+export function getNearestLandmark(worldX: number, worldZ: number, out: LandmarkInfo): void {
+  const cx = Math.floor((worldX + MACRO_CELL_SIZE * 0.5) / MACRO_CELL_SIZE);
+  const cz = Math.floor((worldZ + MACRO_CELL_SIZE * 0.5) / MACRO_CELL_SIZE);
+
+  let bestDistSq = Infinity;
+  let bestKind: LandmarkKind = 'sea_arch';
+  let bestName = 'Natural Sea Arch';
+  let bestX = 0;
+  let bestY = -20;
+  let bestZ = 0;
+  let bestCx = cx;
+  let bestCz = cz;
+
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      getLandmarkInCell(cx + dx, cz + dz, out);
+      const ddx = out.worldX - worldX;
+      const ddz = out.worldZ - worldZ;
+      const distSq = ddx * ddx + ddz * ddz;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestKind = out.kind;
+        bestName = out.name;
+        bestX = out.worldX;
+        bestY = out.worldY;
+        bestZ = out.worldZ;
+        bestCx = out.cellX;
+        bestCz = out.cellZ;
+      }
+    }
+  }
+
+  out.cellX = bestCx;
+  out.cellZ = bestCz;
+  out.kind = bestKind;
+  out.name = bestName;
+  out.worldX = bestX;
+  out.worldY = bestY;
+  out.worldZ = bestZ;
+  out.distSq = bestDistSq;
+}
+
+function buildSeaArchGeometry(): THREE.BufferGeometry {
+  const arch = new THREE.TorusGeometry(11.5, 2.8, 10, 22, Math.PI);
+  arch.scale(1.15, 1.0, 0.95);
+  arch.translate(0, -1.2, 0);
+  arch.computeVertexNormals();
+  return arch;
+}
+
+function buildShipwreckGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  // Keel & deck hull
+  const hull = new THREE.BoxGeometry(22, 3.6, 6.2);
+  hull.translate(0, 1.8, 0);
+  parts.push(hull);
+
+  // Tapered bow
+  const bow = new THREE.ConeGeometry(4.2, 8.0, 4);
+  bow.rotateZ(-Math.PI / 2);
+  bow.rotateY(Math.PI / 4);
+  bow.scale(1, 0.72, 1.0);
+  bow.translate(13.2, 2.2, 0);
+  parts.push(bow);
+
+  // Hull ribs
+  for (let i = -3; i <= 3; i++) {
+    const rib = new THREE.BoxGeometry(0.45, 5.2, 6.8);
+    rib.translate(i * 2.8, 2.7, 0);
+    parts.push(rib);
+  }
+
+  // Broken mast
+  const mast = new THREE.CylinderGeometry(0.28, 0.42, 12.5, 7);
+  mast.rotateZ(0.24);
+  mast.translate(-1.5, 8.5, 0);
+  parts.push(mast);
+
+  // Cross yardarm
+  const yard = new THREE.CylinderGeometry(0.16, 0.2, 6.2, 6);
+  yard.rotateX(Math.PI / 2);
+  yard.rotateZ(0.15);
+  yard.translate(-0.2, 10.6, 0);
+  parts.push(yard);
+
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (!merged) throw new Error('Failed to build Shipwreck geometry');
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function buildBrinePoolGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.CircleGeometry(18, 28);
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
+export class LandmarksSystem {
+  public readonly group: THREE.Group;
+
+  private readonly archGeo: THREE.BufferGeometry;
+  private readonly archMat: THREE.MeshStandardMaterial;
+  private readonly archMesh: THREE.InstancedMesh;
+
+  private readonly shipGeo: THREE.BufferGeometry;
+  private readonly shipMat: THREE.MeshStandardMaterial;
+  private readonly shipMesh: THREE.InstancedMesh;
+
+  private readonly brineGeo: THREE.BufferGeometry;
+  private readonly brineMat: THREE.ShaderMaterial;
+  private readonly brineMesh: THREE.InstancedMesh;
+
+  private readonly brineUniforms = {
+    uTime: { value: 0 },
+  };
+
+  private centerCellX = Number.NaN;
+  private centerCellZ = Number.NaN;
+
+  private readonly dummy = new THREE.Object3D();
+  private readonly info: LandmarkInfo = {
+    cellX: 0,
+    cellZ: 0,
+    kind: 'sea_arch',
+    name: 'Natural Sea Arch',
+    worldX: 0,
+    worldY: -20,
+    worldZ: 0,
+    distSq: 0,
+  };
+
+  constructor(initialWorldX = 0, initialWorldZ = 0) {
+    this.group = new THREE.Group();
+    this.group.name = 'MacroGridLandmarks';
+
+    this.archGeo = buildSeaArchGeometry();
+    this.archMat = new THREE.MeshStandardMaterial({
+      color: '#6b787a',
+      roughness: 0.92,
+      metalness: 0.04,
+      flatShading: true,
+    });
+    this.archMesh = new THREE.InstancedMesh(this.archGeo, this.archMat, MAX_CELLS);
+    this.archMesh.name = 'NaturalSeaArches';
+    this.archMesh.frustumCulled = false;
+    this.archGeo.computeBoundingSphere();
+    this.archMesh.boundingSphere = null;
+    this.group.add(this.archMesh);
+
+    this.shipGeo = buildShipwreckGeometry();
+    this.shipMat = new THREE.MeshStandardMaterial({
+      color: '#4e4238',
+      roughness: 0.86,
+      metalness: 0.25,
+    });
+    this.shipMesh = new THREE.InstancedMesh(this.shipGeo, this.shipMat, MAX_CELLS);
+    this.shipMesh.name = 'SunkenShipwrecks';
+    this.shipMesh.frustumCulled = false;
+    this.shipGeo.computeBoundingSphere();
+    this.shipMesh.boundingSphere = null;
+    this.group.add(this.shipMesh);
+
+    this.brineGeo = buildBrinePoolGeometry();
+    this.brineMat = new THREE.ShaderMaterial({
+      uniforms: this.brineUniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec4 localPos = vec4(position, 1.0);
+          #ifdef USE_INSTANCING
+            localPos = instanceMatrix * localPos;
+          #endif
+          gl_Position = projectionMatrix * modelViewMatrix * localPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          vec2 c = vUv - 0.5;
+          float r = length(c) * 2.0;
+          float edge = 1.0 - smoothstep(0.68, 1.0, r);
+          float ripple = 0.5 + 0.5 * sin(r * 18.0 - uTime * 1.4);
+          vec3 col = mix(vec3(0.05, 0.28, 0.36), vec3(0.28, 0.78, 0.86), ripple * 0.45 + (1.0 - r) * 0.35);
+          gl_FragColor = vec4(col, edge * 0.72);
+        }
+      `,
+    });
+    this.brineMesh = new THREE.InstancedMesh(this.brineGeo, this.brineMat, MAX_CELLS);
+    this.brineMesh.name = 'AbyssalBrinePools';
+    this.brineMesh.frustumCulled = false;
+    this.brineGeo.computeBoundingSphere();
+    this.brineMesh.boundingSphere = null;
+    this.group.add(this.brineMesh);
+
+    this.rebuildAround(initialWorldX, initialWorldZ, 0, 0);
+  }
+
+  public getInspectableTargets(): Array<{ object: THREE.Object3D; speciesKey: string }> {
+    return [
+      { object: this.archMesh, speciesKey: 'seaArch' },
+      { object: this.shipMesh, speciesKey: 'shipwreck' },
+      { object: this.brineMesh, speciesKey: 'brinePool' },
+    ];
+  }
+
+  private rebuildAround(
+    worldX: number,
+    worldZ: number,
+    worldOriginX: number,
+    worldOriginZ: number,
+  ): void {
+    const cx = Math.floor((worldX + MACRO_CELL_SIZE * 0.5) / MACRO_CELL_SIZE);
+    const cz = Math.floor((worldZ + MACRO_CELL_SIZE * 0.5) / MACRO_CELL_SIZE);
+    this.centerCellX = cx;
+    this.centerCellZ = cz;
+
+    let archCount = 0;
+    let shipCount = 0;
+    let brineCount = 0;
+
+    for (let dz = -ACTIVE_RADIUS_CELLS; dz <= ACTIVE_RADIUS_CELLS; dz++) {
+      for (let dx = -ACTIVE_RADIUS_CELLS; dx <= ACTIVE_RADIUS_CELLS; dx++) {
+        getLandmarkInCell(cx + dx, cz + dz, this.info);
+        const lx = this.info.worldX - worldOriginX;
+        const lz = this.info.worldZ - worldOriginZ;
+        const yaw = hash2(this.info.cellX * 11, this.info.cellZ * 13) * Math.PI * 2;
+        const groundY = getTerrainHeight(this.info.worldX, this.info.worldZ);
+
+        this.dummy.position.set(lx, groundY, lz);
+        this.dummy.rotation.set(0, yaw, 0);
+        this.dummy.scale.set(1, 1, 1);
+
+        if (this.info.kind === 'sea_arch' && archCount < MAX_CELLS) {
+          this.dummy.updateMatrix();
+          this.archMesh.setMatrixAt(archCount++, this.dummy.matrix);
+        } else if (this.info.kind === 'shipwreck' && shipCount < MAX_CELLS) {
+          this.dummy.rotation.set(0.06, yaw, -0.14);
+          this.dummy.position.y = groundY - 0.5;
+          this.dummy.updateMatrix();
+          this.shipMesh.setMatrixAt(shipCount++, this.dummy.matrix);
+        } else if (this.info.kind === 'brine_pool' && brineCount < MAX_CELLS) {
+          this.dummy.position.y = groundY + 0.45;
+          this.dummy.updateMatrix();
+          this.brineMesh.setMatrixAt(brineCount++, this.dummy.matrix);
+        }
+      }
+    }
+
+    this.archMesh.count = archCount;
+    this.archMesh.instanceMatrix.needsUpdate = true;
+    this.shipMesh.count = shipCount;
+    this.shipMesh.instanceMatrix.needsUpdate = true;
+    this.brineMesh.count = brineCount;
+    this.brineMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  public shiftOrigin(dx: number, dz: number): void {
+    this.archMesh.position.x -= dx;
+    this.archMesh.position.z -= dz;
+    this.shipMesh.position.x -= dx;
+    this.shipMesh.position.z -= dz;
+    this.brineMesh.position.x -= dx;
+    this.brineMesh.position.z -= dz;
+  }
+
+  public update(
+    elapsedTime: number,
+    worldX: number,
+    worldZ: number,
+    worldOriginX: number,
+    worldOriginZ: number,
+  ): void {
+    this.brineUniforms.uTime.value = elapsedTime;
+    const cx = Math.floor((worldX + MACRO_CELL_SIZE * 0.5) / MACRO_CELL_SIZE);
+    const cz = Math.floor((worldZ + MACRO_CELL_SIZE * 0.5) / MACRO_CELL_SIZE);
+    if (cx !== this.centerCellX || cz !== this.centerCellZ) {
+      // Reset local mesh shift since rebuildAround places matrices directly in world-relative coords
+      this.archMesh.position.set(0, 0, 0);
+      this.shipMesh.position.set(0, 0, 0);
+      this.brineMesh.position.set(0, 0, 0);
+      this.rebuildAround(worldX, worldZ, worldOriginX, worldOriginZ);
+    }
+  }
+
+  public dispose(): void {
+    this.archGeo.dispose();
+    this.archMat.dispose();
+    this.archMesh.dispose();
+    this.shipGeo.dispose();
+    this.shipMat.dispose();
+    this.shipMesh.dispose();
+    this.brineGeo.dispose();
+    this.brineMat.dispose();
+    this.brineMesh.dispose();
+    this.group.clear();
+  }
+}

@@ -1,4 +1,6 @@
-export type ZoneId = 'sunlight' | 'twilight' | 'midnight';
+import type { BiomeWeights } from './terrainMath';
+
+export type ZoneId = 'sunlight' | 'twilight' | 'midnight' | 'abyssal';
 
 export interface RgbColor {
   r: number;
@@ -41,8 +43,30 @@ export interface AtmosphereSample {
 export const DEPTH_ZONES: readonly DepthZoneDefinition[] = [
   { id: 'sunlight', name: 'Sunlight Zone', minDepth: 0, maxDepth: 30 },
   { id: 'twilight', name: 'Twilight Zone', minDepth: 30, maxDepth: 80 },
-  { id: 'midnight', name: 'Midnight Zone', minDepth: 80, maxDepth: Infinity },
+  { id: 'midnight', name: 'Midnight Zone', minDepth: 80, maxDepth: 150 },
+  { id: 'abyssal', name: 'Abyssal Zone', minDepth: 150, maxDepth: Infinity },
 ] as const;
+
+/**
+ * Smooth non-linear mapping from world Y (meters below surface) to HUD display depth (m).
+ * - Y:   0 to  -30 ->     0 –   200m (Sunlight)
+ * - Y: -30 to  -80 ->   200 – 1,000m (Twilight)
+ * - Y: -80 to -150 -> 1,000 – 4,000m (Midnight)
+ * - Y: < -150      -> 4,000 – 6,000m+ (Abyssal / Hadal)
+ */
+export function mapYToDisplayDepth(y: number): number {
+  const d = Math.max(0, -y);
+  if (d <= 30) {
+    return (d / 30) * 200;
+  }
+  if (d <= 80) {
+    return 200 + ((d - 30) / 50) * 800;
+  }
+  if (d <= 150) {
+    return 1000 + ((d - 80) / 70) * 3000;
+  }
+  return 4000 + ((d - 150) / 80) * 2000;
+}
 
 const ATMOSPHERE_STOPS: readonly AtmosphereStop[] = [
   {
@@ -60,7 +84,7 @@ const ATMOSPHERE_STOPS: readonly AtmosphereStop[] = [
     depth: 28,
     fogColor: { r: 0.05, g: 0.34, b: 0.52 },
     backgroundColor: { r: 0.06, g: 0.37, b: 0.56 },
-    fogDensity: 0.014,
+    fogDensity: 0.0135,
     sunIntensity: 1.55,
     hemiSkyColor: { r: 0.34, g: 0.64, b: 0.84 },
     hemiGroundColor: { r: 0.07, g: 0.18, b: 0.26 },
@@ -71,7 +95,7 @@ const ATMOSPHERE_STOPS: readonly AtmosphereStop[] = [
     depth: 55,
     fogColor: { r: 0.02, g: 0.11, b: 0.24 },
     backgroundColor: { r: 0.02, g: 0.12, b: 0.26 },
-    fogDensity: 0.0185,
+    fogDensity: 0.018,
     sunIntensity: 0.52,
     hemiSkyColor: { r: 0.13, g: 0.28, b: 0.48 },
     hemiGroundColor: { r: 0.03, g: 0.07, b: 0.13 },
@@ -82,7 +106,7 @@ const ATMOSPHERE_STOPS: readonly AtmosphereStop[] = [
     depth: 82,
     fogColor: { r: 0.008, g: 0.028, b: 0.075 },
     backgroundColor: { r: 0.008, g: 0.03, b: 0.08 },
-    fogDensity: 0.0235,
+    fogDensity: 0.0225,
     sunIntensity: 0.12,
     hemiSkyColor: { r: 0.05, g: 0.10, b: 0.20 },
     hemiGroundColor: { r: 0.01, g: 0.02, b: 0.045 },
@@ -90,15 +114,26 @@ const ATMOSPHERE_STOPS: readonly AtmosphereStop[] = [
     marineSnowOpacity: 0.32,
   },
   {
-    depth: 120,
+    depth: 150,
     fogColor: { r: 0.004, g: 0.012, b: 0.032 },
     backgroundColor: { r: 0.004, g: 0.012, b: 0.032 },
-    fogDensity: 0.028,
+    fogDensity: 0.027,
     sunIntensity: 0.03,
-    hemiSkyColor: { r: 0.025, g: 0.05, b: 0.11 },
-    hemiGroundColor: { r: 0.006, g: 0.012, b: 0.028 },
-    hemiIntensity: 0.12,
+    hemiSkyColor: { r: 0.022, g: 0.045, b: 0.095 },
+    hemiGroundColor: { r: 0.005, g: 0.01, b: 0.022 },
+    hemiIntensity: 0.11,
     marineSnowOpacity: 0.26,
+  },
+  {
+    depth: 230,
+    fogColor: { r: 0.002, g: 0.006, b: 0.018 },
+    backgroundColor: { r: 0.002, g: 0.006, b: 0.018 },
+    fogDensity: 0.031,
+    sunIntensity: 0.01,
+    hemiSkyColor: { r: 0.012, g: 0.024, b: 0.055 },
+    hemiGroundColor: { r: 0.003, g: 0.006, b: 0.014 },
+    hemiIntensity: 0.07,
+    marineSnowOpacity: 0.22,
   },
 ] as const;
 
@@ -120,7 +155,8 @@ export function createAtmosphereSample(): AtmosphereSample {
 export function getZoneForDepth(depthMeters: number): DepthZoneDefinition {
   if (depthMeters < 30) return DEPTH_ZONES[0];
   if (depthMeters < 80) return DEPTH_ZONES[1];
-  return DEPTH_ZONES[2];
+  if (depthMeters < 150) return DEPTH_ZONES[2];
+  return DEPTH_ZONES[3];
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -182,7 +218,6 @@ export function sampleAtmosphereAtDepth(depthMeters: number, out: AtmosphereSamp
 
   const span = Math.max(0.0001, high.depth - low.depth);
   const rawT = (depth - low.depth) / span;
-  // Smoothstep for natural transitions across zone boundaries.
   const t = rawT * rawT * (3 - 2 * rawT);
 
   lerpRgb(low.fogColor, high.fogColor, t, out.fogColor);
@@ -193,4 +228,60 @@ export function sampleAtmosphereAtDepth(depthMeters: number, out: AtmosphereSamp
   out.sunIntensity = lerp(low.sunIntensity, high.sunIntensity, t);
   out.hemiIntensity = lerp(low.hemiIntensity, high.hemiIntensity, t);
   out.marineSnowOpacity = lerp(low.marineSnowOpacity, high.marineSnowOpacity, t);
+}
+
+/**
+ * 2D Atmosphere sampler blending both vertically by depth and horizontally across biomes.
+ * Zero allocations — writes directly into `out`.
+ */
+export function sampleAtmosphere(
+  depthMeters: number,
+  biomeWeights: BiomeWeights,
+  out: AtmosphereSample,
+): void {
+  sampleAtmosphereAtDepth(depthMeters, out);
+
+  // Subtle horizontal color tinting per biome:
+  // - coral_atoll: warm turquoise boost
+  // - kelp_forest: emerald-teal shift & slightly thicker fog
+  // - open_blue: crisp sapphire clarity
+  // - twilight_canyon: moody navy-indigo
+  // - abyssal_basin: near-black crush
+  const rMul =
+    biomeWeights.coral_atoll * 0.96 +
+    biomeWeights.kelp_forest * 0.72 +
+    biomeWeights.open_blue * 0.85 +
+    biomeWeights.twilight_canyon * 0.78 +
+    biomeWeights.abyssal_basin * 0.65;
+
+  const gMul =
+    biomeWeights.coral_atoll * 1.08 +
+    biomeWeights.kelp_forest * 1.12 +
+    biomeWeights.open_blue * 0.98 +
+    biomeWeights.twilight_canyon * 0.84 +
+    biomeWeights.abyssal_basin * 0.72;
+
+  const bMul =
+    biomeWeights.coral_atoll * 1.02 +
+    biomeWeights.kelp_forest * 0.82 +
+    biomeWeights.open_blue * 1.18 +
+    biomeWeights.twilight_canyon * 1.08 +
+    biomeWeights.abyssal_basin * 0.85;
+
+  const densityMul =
+    biomeWeights.coral_atoll * 0.96 +
+    biomeWeights.kelp_forest * 1.18 +
+    biomeWeights.open_blue * 0.84 +
+    biomeWeights.twilight_canyon * 1.08 +
+    biomeWeights.abyssal_basin * 1.12;
+
+  out.fogColor.r = Math.min(1, out.fogColor.r * rMul);
+  out.fogColor.g = Math.min(1, out.fogColor.g * gMul);
+  out.fogColor.b = Math.min(1, out.fogColor.b * bMul);
+
+  out.backgroundColor.r = Math.min(1, out.backgroundColor.r * rMul);
+  out.backgroundColor.g = Math.min(1, out.backgroundColor.g * gMul);
+  out.backgroundColor.b = Math.min(1, out.backgroundColor.b * bMul);
+
+  out.fogDensity *= densityMul;
 }

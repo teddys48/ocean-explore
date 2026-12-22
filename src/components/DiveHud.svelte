@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { QualityPreset } from '../engine/quality';
+  import { SPECIES_CATALOG } from '../entities/InspectRegistry';
   import { diveState } from '../state/diveState.svelte';
   import ControlsHint from './ControlsHint.svelte';
+  import FieldGuide from './FieldGuide.svelte';
   import InspectCard from './InspectCard.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
 
@@ -28,6 +30,19 @@
   }: Props = $props();
 
   let settingsOpen = $state(false);
+  let fieldGuideOpen = $state(false);
+  const totalSpeciesCount = Object.keys(SPECIES_CATALOG).length;
+
+  function handleHudKeydown(e: KeyboardEvent): void {
+    if (e.repeat) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      return;
+    }
+    if (e.code === 'KeyJ') {
+      fieldGuideOpen = !fieldGuideOpen;
+    }
+  }
 
   const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 
@@ -36,7 +51,7 @@
     return CARDINALS[idx];
   });
 
-  const depthRatio = $derived(Math.min(1, Math.max(0, diveState.depthMeters / 125)));
+  const depthRatio = $derived(Math.min(1, Math.max(0, diveState.depthMeters / 230)));
 
   const sonarReady = $derived(diveState.sonarCooldownSec <= 0.05);
 
@@ -52,9 +67,13 @@
         return 'zone-twilight';
       case 'midnight':
         return 'zone-midnight';
+      case 'abyssal':
+        return 'zone-midnight';
     }
   });
 </script>
+
+<svelte:window onkeydown={handleHudKeydown} />
 
 <div class="hud-root" aria-live="polite">
   <header class="hud-top">
@@ -66,11 +85,12 @@
           <div class="depth-tick" style="top: {(80 / 125) * 100}%"></div>
         </div>
         <div class="depth-info">
-          <div class="depth-value">{diveState.depthMeters.toFixed(1)}<span class="depth-unit">m</span></div>
-          <div class="zone-badge {zoneAccent}">{diveState.zoneName}</div>
+          <div class="depth-value">{Math.round(diveState.displayDepthMeters)}<span class="depth-unit">m</span></div>
+          <div class="zone-badge {zoneAccent}">{diveState.zoneName} · {diveState.biomeName}</div>
           <div class="compass-row">
             <span class="compass-dir">{headingCardinal}</span>
             <span class="compass-deg">{Math.round(diveState.headingDeg).toString().padStart(3, '0')}°</span>
+            <span class="compass-deg">X:{diveState.worldX} Z:{diveState.worldZ}</span>
           </div>
         </div>
       </div>
@@ -103,6 +123,17 @@
         </button>
       </div>
 
+      {#if diveState.boostActive}
+        <div class="reminder-pill">Cruise Boost Active · <strong>[V]</strong> to toggle</div>
+      {/if}
+
+      {#if diveState.nearestPoiPing}
+        <div class="reminder-pill">
+          Sonar: <strong>{diveState.nearestPoiPing.name}</strong> ·
+          {Math.round(diveState.nearestPoiPing.bearingDeg)}° · {diveState.nearestPoiPing.distanceMeters}m
+        </div>
+      {/if}
+
       {#if showFlashlightReminder}
         <div class="reminder-pill">Deep water — press <strong>F</strong> for Flashlight</div>
       {/if}
@@ -119,6 +150,15 @@
         >
           <span aria-hidden="true">{diveState.audioMuted ? '🔇' : '🔊'}</span>
           <span>[M] {diveState.audioMuted ? 'Muted' : 'Audio'}</span>
+        </button>
+
+        <button
+          class={['action-btn', fieldGuideOpen && 'active']}
+          type="button"
+          onclick={() => (fieldGuideOpen = !fieldGuideOpen)}
+          title="Open Marine Field Guide (J)"
+        >
+          <span>[J] Guide: {diveState.discoveredIds.length}/{totalSpeciesCount}</span>
         </button>
 
         <button
@@ -180,6 +220,11 @@
   {/if}
 
   <InspectCard onClose={onCloseInspect} />
+  <FieldGuide open={fieldGuideOpen} onClose={() => (fieldGuideOpen = false)} />
+
+  {#if diveState.discoveryToast}
+    <div class="discovery-toast" role="status">{diveState.discoveryToast}</div>
+  {/if}
 
   <footer class="hud-bottom">
     <ControlsHint />
@@ -493,6 +538,24 @@
     left: 50%;
     bottom: 62px;
     transform: translateX(-50%);
+  }
+
+  .discovery-toast {
+    position: fixed;
+    top: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 35;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(8, 32, 48, 0.88);
+    border: 1px solid rgba(90, 224, 255, 0.55);
+    color: #dff7ff;
+    font-size: 0.82rem;
+    font-weight: 600;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
   }
 
   .hud-bottom {

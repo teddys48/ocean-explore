@@ -7,6 +7,8 @@ import {
 } from '../shaders/jellyfish.glsl';
 
 const JELLYFISH_COUNT = 44;
+const JELLY_WRAP_DIST = 190;
+const JELLY_WRAP_DIST_SQ = JELLY_WRAP_DIST * JELLY_WRAP_DIST;
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -134,6 +136,7 @@ export class JellyfishSystem {
   private readonly driftPhase = new Float32Array(JELLYFISH_COUNT);
   private readonly driftAmp = new Float32Array(JELLYFISH_COUNT);
   private readonly bandHalfY = new Float32Array(JELLYFISH_COUNT);
+  private readonly rng = createRng(44112233);
 
   constructor() {
     this.group.name = 'JellyfishSystem';
@@ -144,7 +147,7 @@ export class JellyfishSystem {
     this.tentacleMaterial = createJellyfishTentacleMaterial(this.uniforms);
 
     const pulseParams = new Float32Array(JELLYFISH_COUNT * 2);
-    const rng = createRng(44112233);
+    const rng = this.rng;
 
     const palette = [
       0x29e6ff, // electric cyan
@@ -157,6 +160,7 @@ export class JellyfishSystem {
     this.bellMesh = new THREE.InstancedMesh(this.bellGeometry, this.bellMaterial, JELLYFISH_COUNT);
     this.bellMesh.name = 'JellyfishBells';
     this.bellMesh.frustumCulled = false;
+    this.bellMesh.boundingSphere = null;
 
     this.tentacleMesh = new THREE.InstancedMesh(
       this.tentacleGeometry,
@@ -165,6 +169,7 @@ export class JellyfishSystem {
     );
     this.tentacleMesh.name = 'JellyfishTentacles';
     this.tentacleMesh.frustumCulled = false;
+    this.tentacleMesh.boundingSphere = null;
 
     for (let i = 0; i < JELLYFISH_COUNT; i++) {
       // Distribute across Twilight (Y: -30 to -78) and Midnight (Y: -78 to -112)
@@ -226,6 +231,15 @@ export class JellyfishSystem {
     this.syncTransforms(0);
   }
 
+  public shiftOrigin(dx: number, dz: number): void {
+    for (let i = 0; i < JELLYFISH_COUNT; i++) {
+      this.anchorX[i] -= dx;
+      this.anchorZ[i] -= dz;
+      this.curX[i] -= dx;
+      this.curZ[i] -= dz;
+    }
+  }
+
   public setDensityScale(scale: number): void {
     const clamped = Math.max(0.1, Math.min(1, scale));
     const count = Math.max(1, Math.round(JELLYFISH_COUNT * clamped));
@@ -233,12 +247,48 @@ export class JellyfishSystem {
     this.tentacleMesh.count = count;
   }
 
-  public update(_dt: number, elapsedTime: number): void {
+  public update(
+    _dt: number,
+    elapsedTime: number,
+    camX = 0,
+    camZ = 0,
+    fwdX = 0,
+    fwdZ = -1,
+    worldOriginX = 0,
+    worldOriginZ = 0,
+  ): void {
     this.uniforms.uTime.value = elapsedTime;
-    this.syncTransforms(elapsedTime);
+
+    const fwdLen = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ);
+    const baseAngle = fwdLen > 0.001 ? Math.atan2(fwdZ, fwdX) : -Math.PI * 0.5;
+    const rng = this.rng;
+
+    for (let i = 0; i < JELLYFISH_COUNT; i++) {
+      const dx = this.anchorX[i] - camX;
+      const dz = this.anchorZ[i] - camZ;
+      if (dx * dx + dz * dz > JELLY_WRAP_DIST_SQ) {
+        const isMidnight = i >= 22;
+        const spread = (rng() - 0.5) * Math.PI * 1.25;
+        const dist = 68 + rng() * 60;
+        const nx = camX + Math.cos(baseAngle + spread) * dist;
+        const nz = camZ + Math.sin(baseAngle + spread) * dist;
+        const terrainY = getTerrainHeight(nx + worldOriginX, nz + worldOriginZ);
+        const targetY = isMidnight ? -78 - rng() * 34 : -30 - rng() * 48;
+        const ny = targetY > terrainY + 4.5 ? targetY : Math.min(-18, terrainY + 6.5);
+
+        this.anchorX[i] = nx;
+        this.anchorY[i] = ny;
+        this.anchorZ[i] = nz;
+        this.curX[i] = nx;
+        this.curY[i] = ny;
+        this.curZ[i] = nz;
+      }
+    }
+
+    this.syncTransforms(elapsedTime, worldOriginX, worldOriginZ);
   }
 
-  private syncTransforms(t: number): void {
+  private syncTransforms(t: number, worldOriginX = 0, worldOriginZ = 0): void {
     for (let i = 0; i < JELLYFISH_COUNT; i++) {
       const phase = t * this.pulseSpeed[i] + this.pulsePhase[i];
       const driftT = t * 0.14 + this.driftPhase[i];
@@ -251,7 +301,7 @@ export class JellyfishSystem {
         Math.sin(t * 0.22 + this.driftPhase[i]) * this.bandHalfY[i] * 0.55 +
         Math.sin(phase - 0.5) * 0.32;
       let y = this.anchorY[i] + bob;
-      const minY = getTerrainHeight(x, z) + 4.0;
+      const minY = getTerrainHeight(x + worldOriginX, z + worldOriginZ) + 4.0;
       if (y < minY) y = minY;
 
       this.curX[i] = x;

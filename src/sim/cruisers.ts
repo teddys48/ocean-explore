@@ -391,10 +391,210 @@ export const DEFAULT_CRUISER_TRACKS: readonly CruiserTrackConfig[] = [
     avoidRadius: 7.5,
     avoidStrength: 2.0,
   },
+
+  // 6: Humpback Whale (2) — colossal slow-gliding individuals patrolling open blue / upper Twilight waters (Y: -14 to -55)
+  {
+    speciesIndex: 6,
+    pathType: 'ellipse',
+    centerX: -36,
+    centerY: -28,
+    centerZ: -40,
+    radiusX: 78,
+    radiusZ: 56,
+    verticalAmp: 12.0,
+    verticalFreq: 1.0,
+    angularSpeed: 0.032,
+    phase: 0.4,
+    yawOffset: 0.25,
+    scale: 1.15,
+    clearanceY: 8.5,
+    maxBankRad: 0.16,
+    bankGain: 0.35,
+    avoidRadius: 14.0,
+    avoidStrength: 3.0,
+  },
+  {
+    speciesIndex: 6,
+    pathType: 'figure8',
+    centerX: 52,
+    centerY: -40,
+    centerZ: -72,
+    radiusX: 84,
+    radiusZ: 52,
+    verticalAmp: 10.0,
+    verticalFreq: 1.0,
+    angularSpeed: 0.028,
+    phase: 3.1,
+    yawOffset: -0.35,
+    scale: 1.0,
+    clearanceY: 8.5,
+    maxBankRad: 0.16,
+    bankGain: 0.35,
+    avoidRadius: 14.0,
+    avoidStrength: 3.0,
+  },
+
+  // 7: Giant Oarfish (2) — elongated metallic-silver ribbon cruisers in the Twilight Zone (Y: -36 to -85)
+  {
+    speciesIndex: 7,
+    pathType: 'lissajous',
+    centerX: -28,
+    centerY: -54,
+    centerZ: -52,
+    radiusX: 38,
+    radiusZ: 28,
+    verticalAmp: 8.0,
+    verticalFreq: 1.0,
+    angularSpeed: 0.065,
+    phase: 0.7,
+    yawOffset: 0.3,
+    scale: 1.05,
+    clearanceY: 5.5,
+    maxBankRad: 0.14,
+    bankGain: 0.25,
+    avoidRadius: 9.0,
+    avoidStrength: 2.6,
+  },
+  {
+    speciesIndex: 7,
+    pathType: 'ellipse',
+    centerX: 32,
+    centerY: -68,
+    centerZ: -64,
+    radiusX: 42,
+    radiusZ: 26,
+    verticalAmp: 9.0,
+    verticalFreq: 1.0,
+    angularSpeed: 0.058,
+    phase: 2.9,
+    yawOffset: -0.2,
+    scale: 0.92,
+    clearanceY: 5.5,
+    maxBankRad: 0.14,
+    bankGain: 0.25,
+    avoidRadius: 9.0,
+    avoidStrength: 2.6,
+  },
+
+  // 8: Giant Squid (2) — large Midnight/Abyssal predators (Y: -95 to -185)
+  {
+    speciesIndex: 8,
+    pathType: 'figure8',
+    centerX: -16,
+    centerY: -128,
+    centerZ: -120,
+    radiusX: 46,
+    radiusZ: 32,
+    verticalAmp: 14.0,
+    verticalFreq: 1.0,
+    angularSpeed: 0.072,
+    phase: 1.2,
+    yawOffset: 0.18,
+    scale: 1.1,
+    clearanceY: 6.5,
+    maxBankRad: 0.2,
+    bankGain: 0.38,
+    avoidRadius: 9.5,
+    avoidStrength: 3.8,
+  },
+  {
+    speciesIndex: 8,
+    pathType: 'ellipse',
+    centerX: 28,
+    centerY: -158,
+    centerZ: -165,
+    radiusX: 52,
+    radiusZ: 34,
+    verticalAmp: 12.0,
+    verticalFreq: 1.0,
+    angularSpeed: 0.068,
+    phase: 4.1,
+    yawOffset: -0.28,
+    scale: 0.96,
+    clearanceY: 6.5,
+    maxBankRad: 0.2,
+    bankGain: 0.38,
+    avoidRadius: 9.5,
+    avoidStrength: 3.8,
+  },
+
+  // 9: Dumbo Octopus (3) — charming ear-finned abyssal/hadal cruisers (Y: -130 to -220)
+  {
+    speciesIndex: 9,
+    pathType: 'ellipse',
+    centerX: -18,
+    centerY: -145,
+    centerZ: -140,
+    radiusX: 16,
+    radiusZ: 12,
+    verticalAmp: 3.2,
+    verticalFreq: 1.0,
+    angularSpeed: 0.055,
+    phase: 0.5,
+    yawOffset: 0.1,
+    scale: 1.0,
+    clearanceY: 2.8,
+    maxBankRad: 0.12,
+    bankGain: 0.2,
+    avoidRadius: 6.0,
+    avoidStrength: 1.8,
+  },
+  {
+    speciesIndex: 9,
+    pathType: 'lissajous',
+    centerX: 14,
+    centerY: -175,
+    centerZ: -180,
+    radiusX: 18,
+    radiusZ: 14,
+    verticalAmp: 3.6,
+    verticalFreq: 1.0,
+    angularSpeed: 0.05,
+    phase: 2.4,
+    yawOffset: -0.22,
+    scale: 0.9,
+    clearanceY: 2.8,
+    maxBankRad: 0.12,
+    bankGain: 0.2,
+    avoidRadius: 6.0,
+    avoidStrength: 1.8,
+  },
+  {
+    speciesIndex: 9,
+    pathType: 'ellipse',
+    centerX: 2,
+    centerY: -195,
+    centerZ: -210,
+    radiusX: 20,
+    radiusZ: 15,
+    verticalAmp: 4.0,
+    verticalFreq: 1.0,
+    angularSpeed: 0.048,
+    phase: 4.8,
+    yawOffset: 0.35,
+    scale: 1.08,
+    clearanceY: 2.8,
+    maxBankRad: 0.12,
+    bankGain: 0.2,
+    avoidRadius: 6.0,
+    avoidStrength: 1.8,
+  },
 ] as const;
 
 const SURFACE_CEILING_Y = -3.0;
 const TANGENT_EPS = 0.035;
+const CRUISER_WRAP_DIST = 175;
+const CRUISER_WRAP_DIST_SQ = CRUISER_WRAP_DIST * CRUISER_WRAP_DIST;
+
+function createCruiserRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s += 0x6d2b79f5;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /**
  * Pure TypeScript deterministic spline/loop patrol simulator for megafauna and deep-sea cruisers.
@@ -412,6 +612,9 @@ export class CruiserSimulation {
   public readonly speciesIndices: Uint8Array;
 
   private readonly avoidOffsets: Float32Array;
+  private readonly centerOffsetsX: Float32Array;
+  private readonly centerOffsetsZ: Float32Array;
+  private readonly rng = createCruiserRng(55992211);
 
   // Scratch coordinates for zero-allocation path evaluation
   private outX = 0;
@@ -429,18 +632,32 @@ export class CruiserSimulation {
     this.phases = new Float32Array(this.totalCount);
     this.speciesIndices = new Uint8Array(this.totalCount);
     this.avoidOffsets = new Float32Array(this.totalCount * 3);
+    this.centerOffsetsX = new Float32Array(this.totalCount);
+    this.centerOffsetsZ = new Float32Array(this.totalCount);
 
     for (let i = 0; i < this.totalCount; i++) {
       const t = tracks[i];
       this.scales[i] = t.scale;
       this.phases[i] = t.phase;
       this.speciesIndices[i] = t.speciesIndex;
+      this.centerOffsetsX[i] = t.centerX;
+      this.centerOffsetsZ[i] = t.centerZ;
     }
 
     this.update(0.016, 0, 0, 0, 0);
   }
 
-  private sampleTrack(track: CruiserTrackConfig, u: number): void {
+  public shiftOrigin(dx: number, dz: number): void {
+    for (let i = 0; i < this.totalCount; i++) {
+      this.centerOffsetsX[i] -= dx;
+      this.centerOffsetsZ[i] -= dz;
+      const i3 = i * 3;
+      this.positions[i3] -= dx;
+      this.positions[i3 + 2] -= dz;
+    }
+  }
+
+  private sampleTrack(i: number, track: CruiserTrackConfig, u: number): void {
     let lx = 0;
     let lz = 0;
 
@@ -458,32 +675,57 @@ export class CruiserSimulation {
     const c = Math.cos(track.yawOffset);
     const s = Math.sin(track.yawOffset);
 
-    this.outX = track.centerX + lx * c - lz * s;
-    this.outZ = track.centerZ + lx * s + lz * c;
+    this.outX = this.centerOffsetsX[i] + lx * c - lz * s;
+    this.outZ = this.centerOffsetsZ[i] + lx * s + lz * c;
     this.outY = track.centerY + Math.sin(u * track.verticalFreq + 0.6) * track.verticalAmp;
   }
 
-  public update(dt: number, elapsedTime: number, camX: number, camY: number, camZ: number): void {
+  public update(
+    dt: number,
+    elapsedTime: number,
+    camX: number,
+    camY: number,
+    camZ: number,
+    fwdX = 0,
+    fwdZ = -1,
+    worldOriginX = 0,
+    worldOriginZ = 0,
+  ): void {
     const smoothFactor = Math.min(1, Math.max(0, dt * 3.0));
     const count = this.totalCount;
+    const fwdLen = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ);
+    const baseAngle = fwdLen > 0.001 ? Math.atan2(fwdZ, fwdX) : -Math.PI * 0.5;
 
     for (let i = 0; i < count; i++) {
       const track = this.tracks[i];
       const i3 = i * 3;
       const u = elapsedTime * track.angularSpeed + track.phase;
 
+      // Wrap patrol center ahead of diver if left far behind
+      const cdx = this.centerOffsetsX[i] - camX;
+      const cdz = this.centerOffsetsZ[i] - camZ;
+      if (cdx * cdx + cdz * cdz > CRUISER_WRAP_DIST_SQ) {
+        const spread = (this.rng() - 0.5) * Math.PI * 1.2;
+        const dist = 75 + this.rng() * 60;
+        this.centerOffsetsX[i] = camX + Math.cos(baseAngle + spread) * dist;
+        this.centerOffsetsZ[i] = camZ + Math.sin(baseAngle + spread) * dist;
+        this.avoidOffsets[i3] = 0;
+        this.avoidOffsets[i3 + 1] = 0;
+        this.avoidOffsets[i3 + 2] = 0;
+      }
+
       // Sample center, slightly ahead, and slightly behind for tangent & curvature
-      this.sampleTrack(track, u - TANGENT_EPS);
+      this.sampleTrack(i, track, u - TANGENT_EPS);
       const bx = this.outX;
       const by = this.outY;
       const bz = this.outZ;
 
-      this.sampleTrack(track, u + TANGENT_EPS);
+      this.sampleTrack(i, track, u + TANGENT_EPS);
       const ax = this.outX;
       const ay = this.outY;
       const az = this.outZ;
 
-      this.sampleTrack(track, u);
+      this.sampleTrack(i, track, u);
       let px = this.outX;
       let py = this.outY;
       let pz = this.outZ;
@@ -514,8 +756,8 @@ export class CruiserSimulation {
       py += this.avoidOffsets[i3 + 1];
       pz += this.avoidOffsets[i3 + 2];
 
-      // Floor safety & surface ceiling
-      const minFloorY = getTerrainHeight(px, pz) + track.clearanceY;
+      // Floor safety & surface ceiling (world coordinates)
+      const minFloorY = getTerrainHeight(px + worldOriginX, pz + worldOriginZ) + track.clearanceY;
       if (py < minFloorY) {
         py = minFloorY;
       }

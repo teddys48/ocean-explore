@@ -11,9 +11,13 @@
       <span class="sep">·</span>
       <span><kbd>Space</kbd>/<kbd>Shift</kbd> Up/Down</span>
       <span class="sep">·</span>
+      <span><kbd>B</kbd>/<kbd>V</kbd> Boost</span>
+      <span class="sep">·</span>
       <span><kbd>F</kbd> Flashlight</span>
       <span class="sep">·</span>
       <span><kbd>G</kbd> Sonar</span>
+      <span class="sep">·</span>
+      <span><kbd>J</kbd> Field Guide</span>
       <span class="sep">·</span>
       <span><kbd>M</kbd> Mute</span>
       <span class="sep">·</span>

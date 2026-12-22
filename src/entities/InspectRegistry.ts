@@ -121,6 +121,42 @@ export const SPECIES_CATALOG: Record<string, SpeciesInfo> = {
       'Volcanic seafloor chimneys venting superheated mineral-rich fluid that sustains thriving colonies of giant tube worms without sunlight.',
     funFact: 'Giant tube worms have no mouth or gut; they rely on chemosynthetic bacteria inside their bodies to turn sulfur into energy.',
   },
+  seaArch: {
+    id: 'natural-sea-arch',
+    commonName: 'Natural Sea Arch',
+    scientificName: 'Limestone Karst Formation',
+    category: 'Geological',
+    depthRange: '10m – 85m',
+    zone: 'Coral Atoll & Twilight Canyon',
+    bioluminescence: 'None',
+    summary:
+      'A sculpted underwater stone archway eroded by ancient currents and wave action, providing a dramatic swim-through shelter.',
+    funFact: 'Sea arches often serve as current funnels that concentrate plankton and attract grazing fish and sea turtles.',
+  },
+  shipwreck: {
+    id: 'sunken-shipwreck',
+    commonName: 'Sunken Shipwreck',
+    scientificName: 'Artificial Reef Structure',
+    category: 'Geological',
+    depthRange: '12m – 42m',
+    zone: 'Kelp Forest & Shelf Drop-off',
+    bioluminescence: 'None',
+    summary:
+      'Weathered steel hull ribs, deck plating, and a broken mast colonized by encrusting algae, soft corals, and swaying kelp.',
+    funFact: 'Within months of sinking, shipwrecks transform into thriving artificial reefs that boost local biodiversity.',
+  },
+  brinePool: {
+    id: 'abyssal-brine-pool',
+    commonName: 'Abyssal Brine Pool',
+    scientificName: 'Hyper-Saline Benthic Lake',
+    category: 'Geological',
+    depthRange: '120m – 230m',
+    zone: 'Abyssal Basin',
+    bioluminescence: 'Shimmering halocline sheen',
+    summary:
+      'A dense, shimmering underwater lake of super-salty water pooled inside a deep trench depression with distinct rippling shorelines.',
+    funFact: 'Because brine is up to five times saltier than surrounding seawater, it forms a distinct lake bed with its own waves.',
+  },
   ocellarisClownfish: {
     id: 'ocellaris-clownfish',
     commonName: 'Ocellaris Clownfish',
@@ -216,6 +252,66 @@ export const SPECIES_CATALOG: Record<string, SpeciesInfo> = {
     summary:
       'Ethereal deep-sea colonial ribbon composed of specialized zooids drifting serenely through the open Midnight abyss.',
     funFact: 'A single giant siphonophore can grow longer than a blue whale while remaining thinner than a human wrist.',
+  },
+  humpbackWhale: {
+    id: 'humpback-whale',
+    commonName: 'Humpback Whale',
+    scientificName: 'Megaptera novaeangliae',
+    category: 'Cartilaginous',
+    depthRange: '14m – 55m',
+    zone: 'Twilight Zone',
+    bioluminescence: 'None',
+    summary:
+      'Colossal baleen giant gliding effortlessly through open blue and upper Twilight waters, recognizable by its remarkably long pectoral fins.',
+    funFact: 'Male humpback whales compose haunting songs that travel hundreds of kilometers underwater and evolve each season.',
+  },
+  giantOarfish: {
+    id: 'giant-oarfish',
+    commonName: 'Giant Oarfish',
+    scientificName: 'Regalecus glesne',
+    category: 'Fish',
+    depthRange: '36m – 85m',
+    zone: 'Twilight Zone',
+    bioluminescence: 'None (highly reflective silver flanks)',
+    summary:
+      'The longest bony fish on Earth, undulating through mesopelagic waters like a metallic-silver ribbon crowned with a crimson dorsal crest.',
+    funFact: 'Rare surface sightings of giant oarfish likely inspired centuries of sea-serpent legends.',
+  },
+  giantSquid: {
+    id: 'giant-squid',
+    commonName: 'Giant Squid',
+    scientificName: 'Architeuthis dux',
+    category: 'Cephalopod',
+    depthRange: '95m – 185m',
+    zone: 'Midnight Zone',
+    bioluminescence: 'Subtle mantle shimmer',
+    summary:
+      'Elusive deep-sea predator patrolling the dark Midnight and Abyssal waters with elongated mantle and sweeping tentacles.',
+    funFact: 'Giant squid possess eyes the size of dinner plates — the largest in the animal kingdom — to detect faint bioluminescence.',
+  },
+  dumboOctopus: {
+    id: 'dumbo-octopus',
+    commonName: 'Dumbo Octopus',
+    scientificName: 'Grimpoteuthis',
+    category: 'Cephalopod',
+    depthRange: '130m – 220m',
+    zone: 'Abyssal Basin',
+    bioluminescence: 'None',
+    summary:
+      'The deepest-living known octopus, hovering serenely above the trench floor by gently flapping its ear-like lateral fins.',
+    funFact: 'Unlike shallow octopuses, dumbo octopuses swallow their prey whole and have no ink sac.',
+  },
+  whaleFall: {
+    id: 'whale-fall',
+    commonName: 'Whale Fall Ecosystem',
+    scientificName: 'Osedax & Benthic Scavengers',
+    category: 'Geological',
+    depthRange: '130m – 230m',
+    zone: 'Abyssal Basin',
+    bioluminescence: 'Subtle crimson worm cluster sheen',
+    summary:
+      'The bleached articulated skeleton of a sunken great whale resting in the abyss, creating a decades-long oasis of deep-sea life.',
+    funFact: 'A single whale fall can sustain specialized bone-eating worms and scavengers for over 50 years.',
   },
 };
 

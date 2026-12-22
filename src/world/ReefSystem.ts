@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { PLAYABLE_BOUND, getTerrainHeight, getTerrainSlope } from '../sim/terrainMath';
+import { getTerrainHeight, getTerrainSlope } from '../sim/terrainMath';
 import { applyUnderwaterCaustics } from '../shaders/caustics.glsl';
 import { applyUnderwaterSway } from '../shaders/sway.glsl';
 
@@ -8,12 +8,48 @@ const SPAWN_X = 0;
 const SPAWN_Z = 54;
 const SPAWN_CLEAR_RADIUS = 10;
 
-const BOULDER_COUNT = 300;
-const TABLE_CORAL_COUNT = 160;
-const BRAIN_CORAL_COUNT = 180;
-const STAGHORN_CORAL_COUNT = 160;
-const SEA_FAN_COUNT = 300;
-const SEAGRASS_COUNT = 1450;
+const BOULDERS_PER_CHUNK = 12;
+const TABLE_CORAL_PER_CHUNK = 8;
+const BRAIN_CORAL_PER_CHUNK = 8;
+const STAGHORN_CORAL_PER_CHUNK = 8;
+const SEA_FAN_PER_CHUNK = 12;
+const SEAGRASS_PER_CHUNK = 58;
+const KELP_PER_CHUNK = 10;
+
+const REEF_CHUNK_SIZE = 64;
+const REEF_GRID_RADIUS = 2; // 5x5 = 25 persistent chunk slots
+const REEF_SLOT_COUNT = (REEF_GRID_RADIUS * 2 + 1) * (REEF_GRID_RADIUS * 2 + 1);
+
+const BOULDER_COUNT = BOULDERS_PER_CHUNK * REEF_SLOT_COUNT;
+const TABLE_CORAL_COUNT = TABLE_CORAL_PER_CHUNK * REEF_SLOT_COUNT;
+const BRAIN_CORAL_COUNT = BRAIN_CORAL_PER_CHUNK * REEF_SLOT_COUNT;
+const STAGHORN_CORAL_COUNT = STAGHORN_CORAL_PER_CHUNK * REEF_SLOT_COUNT;
+const SEA_FAN_COUNT = SEA_FAN_PER_CHUNK * REEF_SLOT_COUNT;
+const SEAGRASS_COUNT = SEAGRASS_PER_CHUNK * REEF_SLOT_COUNT;
+const KELP_COUNT = KELP_PER_CHUNK * REEF_SLOT_COUNT;
+
+const SALT_BOULDER = 101;
+const SALT_TABLE = 202;
+const SALT_BRAIN = 303;
+const SALT_STAGHORN = 404;
+const SALT_SEA_FAN = 505;
+const SALT_SEAGRASS = 606;
+const SALT_KELP = 707;
+
+interface ReefChunkSlot {
+  cx: number;
+  cz: number;
+  active: boolean;
+}
+
+/**
+ * Pure deterministic integer 2D hash for per-chunk prop seeding.
+ */
+function hashChunkSeed(cx: number, cz: number, salt: number): number {
+  let h = (Math.imul(cx, 374761393) + Math.imul(cz, 668265263) + Math.imul(salt, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) | 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
 
 /**
  * Deterministic seeded PRNG (Mulberry32).
@@ -180,13 +216,24 @@ export class ReefSystem {
   private readonly batches: Array<{ mesh: THREE.InstancedMesh; maxCount: number }> = [];
   private readonly sharedUniforms = { uTime: { value: 0 } };
 
+  private readonly boulderMesh: THREE.InstancedMesh;
+  private readonly tableMesh: THREE.InstancedMesh;
+  private readonly brainMesh: THREE.InstancedMesh;
+  private readonly staghornMesh: THREE.InstancedMesh;
+  private readonly seaFanMesh: THREE.InstancedMesh;
+  private readonly grassMesh: THREE.InstancedMesh;
+  private readonly kelpMesh: THREE.InstancedMesh;
+
+  private readonly dummy = new THREE.Object3D();
+  private readonly color = new THREE.Color();
+  private readonly slots: ReefChunkSlot[] = [];
+  private readonly freeSlotIndices: number[] = [];
+  private centerChunkX = Number.NaN;
+  private centerChunkZ = Number.NaN;
+
   constructor() {
     this.group = new THREE.Group();
     this.group.name = 'CoralReefBiome';
-
-    const rng = createRng(20261222);
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
 
     // 1. Reef Boulders / Limestone Outcrops
     const boulderGeo = buildBoulderGeometry();
@@ -200,47 +247,15 @@ export class ReefSystem {
     this.geometries.push(boulderGeo);
     this.materials.push(boulderMat);
 
-    const boulderMesh = new THREE.InstancedMesh(boulderGeo, boulderMat, BOULDER_COUNT);
-    boulderMesh.name = 'ReefBoulders';
-    const boulderPalette = ['#7d8882', '#6b7778', '#8d8776', '#5c696d'];
-    let placed = 0;
-    let attempts = 0;
-    while (placed < BOULDER_COUNT && attempts < BOULDER_COUNT * 18) {
-      attempts++;
-      const x = (rng() * 2 - 1) * (PLAYABLE_BOUND - 14);
-      const z = -45 + rng() * (PLAYABLE_BOUND + 30);
-      if (isNearSpawn(x, z)) continue;
-      const y = getTerrainHeight(x, z);
-      const slope = getTerrainSlope(x, z);
-      if (y < -55 || y > -5 || slope >= 0.65) continue;
+    this.boulderMesh = new THREE.InstancedMesh(boulderGeo, boulderMat, BOULDER_COUNT);
+    this.boulderMesh.name = 'ReefBoulders';
+    this.boulderMesh.frustumCulled = false;
+    this.boulderMesh.boundingSphere = null;
+    this.batches.push({ mesh: this.boulderMesh, maxCount: 0 });
+    this.group.add(this.boulderMesh);
 
-      const s = 0.8 + rng() * 2.1;
-      dummy.position.set(x, y - s * 0.28, z);
-      dummy.rotation.set((rng() - 0.5) * 0.25, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
-      dummy.scale.set(s * (0.85 + rng() * 0.45), s * (0.65 + rng() * 0.55), s * (0.85 + rng() * 0.45));
-      dummy.updateMatrix();
-      boulderMesh.setMatrixAt(placed, dummy.matrix);
-      color.set(boulderPalette[Math.floor(rng() * boulderPalette.length)]);
-      boulderMesh.setColorAt(placed, color);
-      placed++;
-    }
-    boulderMesh.count = placed;
-    boulderMesh.instanceMatrix.needsUpdate = true;
-    if (boulderMesh.instanceColor) boulderMesh.instanceColor.needsUpdate = true;
-    this.batches.push({ mesh: boulderMesh, maxCount: placed });
-    this.group.add(boulderMesh);
-
-    // 2. Hard Corals (Table, Brain, Staghorn) — strictly Sunlight Zone Y: -7 to -29
-    const coralPalette = ['#c87a5e', '#d1a15c', '#a96b7c', '#6c9c87', '#b8856b', '#879468'];
-
-    const placeHardCoralBatch = (
-      name: string,
-      geo: THREE.BufferGeometry,
-      count: number,
-      minScale: number,
-      maxScale: number,
-      embedOffset: number,
-    ): void => {
+    // 2. Hard Corals (Table, Brain, Staghorn)
+    const makeHardCoralMesh = (name: string, geo: THREE.BufferGeometry, capacity: number): THREE.InstancedMesh => {
       const mat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.78,
@@ -249,41 +264,18 @@ export class ReefSystem {
       applyUnderwaterCaustics(mat, this.sharedUniforms, { intensity: 0.34, scale: 1.05 });
       this.geometries.push(geo);
       this.materials.push(mat);
-
-      const mesh = new THREE.InstancedMesh(geo, mat, count);
+      const mesh = new THREE.InstancedMesh(geo, mat, capacity);
       mesh.name = name;
-      let cPlaced = 0;
-      let cAttempts = 0;
-      while (cPlaced < count && cAttempts < count * 22) {
-        cAttempts++;
-        const x = (rng() * 2 - 1) * (PLAYABLE_BOUND - 24);
-        const z = -10 + rng() * (PLAYABLE_BOUND - 10);
-        if (isNearSpawn(x, z)) continue;
-        const y = getTerrainHeight(x, z);
-        const slope = getTerrainSlope(x, z);
-        if (y < -29 || y > -7 || slope >= 0.42) continue;
-
-        const s = minScale + rng() * (maxScale - minScale);
-        dummy.position.set(x, y - embedOffset * s, z);
-        dummy.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
-        dummy.scale.set(s, s * (0.85 + rng() * 0.3), s);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(cPlaced, dummy.matrix);
-        color.set(coralPalette[Math.floor(rng() * coralPalette.length)]);
-        color.offsetHSL((rng() - 0.5) * 0.03, (rng() - 0.5) * 0.06, (rng() - 0.5) * 0.06);
-        mesh.setColorAt(cPlaced, color);
-        cPlaced++;
-      }
-      mesh.count = cPlaced;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      this.batches.push({ mesh, maxCount: cPlaced });
+      mesh.frustumCulled = false;
+      mesh.boundingSphere = null;
+      this.batches.push({ mesh, maxCount: 0 });
       this.group.add(mesh);
+      return mesh;
     };
 
-    placeHardCoralBatch('TableCorals', buildTableCoralGeometry(), TABLE_CORAL_COUNT, 0.75, 1.85, 0.18);
-    placeHardCoralBatch('BrainCorals', buildBrainCoralGeometry(), BRAIN_CORAL_COUNT, 0.65, 1.65, 0.22);
-    placeHardCoralBatch('StaghornCorals', buildStaghornCoralGeometry(), STAGHORN_CORAL_COUNT, 0.7, 1.6, 0.14);
+    this.tableMesh = makeHardCoralMesh('TableCorals', buildTableCoralGeometry(), TABLE_CORAL_COUNT);
+    this.brainMesh = makeHardCoralMesh('BrainCorals', buildBrainCoralGeometry(), BRAIN_CORAL_COUNT);
+    this.staghornMesh = makeHardCoralMesh('StaghornCorals', buildStaghornCoralGeometry(), STAGHORN_CORAL_COUNT);
 
     // 3. Soft Corals / Sea Fans (sway + caustics)
     const seaFanGeo = buildSeaFanGeometry();
@@ -302,35 +294,12 @@ export class ReefSystem {
     this.geometries.push(seaFanGeo);
     this.materials.push(seaFanMat);
 
-    const seaFanMesh = new THREE.InstancedMesh(seaFanGeo, seaFanMat, SEA_FAN_COUNT);
-    seaFanMesh.name = 'SeaFans';
-    const fanPalette = ['#b46a64', '#a56e8c', '#c18e58', '#6a9688'];
-    let fPlaced = 0;
-    let fAttempts = 0;
-    while (fPlaced < SEA_FAN_COUNT && fAttempts < SEA_FAN_COUNT * 24) {
-      fAttempts++;
-      const x = (rng() * 2 - 1) * (PLAYABLE_BOUND - 20);
-      const z = -18 + rng() * (PLAYABLE_BOUND - 2);
-      if (isNearSpawn(x, z)) continue;
-      const y = getTerrainHeight(x, z);
-      const slope = getTerrainSlope(x, z);
-      if (y < -32 || y > -8 || slope >= 0.5) continue;
-
-      const s = 0.65 + rng() * 1.1;
-      dummy.position.set(x, y - 0.12 * s, z);
-      dummy.rotation.set((rng() - 0.5) * 0.18, rng() * Math.PI * 2, (rng() - 0.5) * 0.18);
-      dummy.scale.setScalar(s);
-      dummy.updateMatrix();
-      seaFanMesh.setMatrixAt(fPlaced, dummy.matrix);
-      color.set(fanPalette[Math.floor(rng() * fanPalette.length)]);
-      seaFanMesh.setColorAt(fPlaced, color);
-      fPlaced++;
-    }
-    seaFanMesh.count = fPlaced;
-    seaFanMesh.instanceMatrix.needsUpdate = true;
-    if (seaFanMesh.instanceColor) seaFanMesh.instanceColor.needsUpdate = true;
-    this.batches.push({ mesh: seaFanMesh, maxCount: fPlaced });
-    this.group.add(seaFanMesh);
+    this.seaFanMesh = new THREE.InstancedMesh(seaFanGeo, seaFanMat, SEA_FAN_COUNT);
+    this.seaFanMesh.name = 'SeaFans';
+    this.seaFanMesh.frustumCulled = false;
+    this.seaFanMesh.boundingSphere = null;
+    this.batches.push({ mesh: this.seaFanMesh, maxCount: 0 });
+    this.group.add(this.seaFanMesh);
 
     // 4. Seagrass / Kelp Tufts (sway, DoubleSide, sandy flats)
     const grassGeo = buildSeagrassTuftGeometry();
@@ -348,48 +317,336 @@ export class ReefSystem {
     this.geometries.push(grassGeo);
     this.materials.push(grassMat);
 
-    const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, SEAGRASS_COUNT);
-    grassMesh.name = 'SeagrassTufts';
-    const grassPalette = ['#4b7e54', '#5c8c58', '#6a9150', '#3f6e4e', '#769156'];
-    let gPlaced = 0;
-    let gAttempts = 0;
-    while (gPlaced < SEAGRASS_COUNT && gAttempts < SEAGRASS_COUNT * 16) {
-      gAttempts++;
-      const x = (rng() * 2 - 1) * (PLAYABLE_BOUND - 24);
-      const z = -6 + rng() * (PLAYABLE_BOUND - 14);
-      if (isNearSpawn(x, z, 6)) continue;
-      const y = getTerrainHeight(x, z);
-      const slope = getTerrainSlope(x, z);
-      if (y < -26 || y > -8 || slope >= 0.25) continue;
+    this.grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, SEAGRASS_COUNT);
+    this.grassMesh.name = 'SeagrassTufts';
+    this.grassMesh.frustumCulled = false;
+    this.grassMesh.boundingSphere = null;
+    this.batches.push({ mesh: this.grassMesh, maxCount: 0 });
+    this.group.add(this.grassMesh);
 
-      const s = 0.65 + rng() * 0.9;
-      dummy.position.set(x, y - 0.08, z);
-      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-      dummy.scale.set(s, s * (0.75 + rng() * 0.6), s);
-      dummy.updateMatrix();
-      grassMesh.setMatrixAt(gPlaced, dummy.matrix);
-      color.set(grassPalette[Math.floor(rng() * grassPalette.length)]);
-      color.offsetHSL((rng() - 0.5) * 0.02, 0, (rng() - 0.5) * 0.05);
-      grassMesh.setColorAt(gPlaced, color);
-      gPlaced++;
+    // 5. Tall Giant Kelp Stalks (10–18m towering stalks)
+    const kelpGeo = new THREE.CylinderGeometry(0.08, 0.14, 14.0, 5, 10);
+    kelpGeo.translate(0, 7.0, 0);
+    const kelpMat = new THREE.MeshStandardMaterial({
+      color: '#3f7d4e',
+      roughness: 0.72,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    applyUnderwaterSway(kelpMat, this.sharedUniforms, {
+      maxHeight: 14.0,
+      amplitude: 0.95,
+      frequency: 0.45,
+    });
+    this.geometries.push(kelpGeo);
+    this.materials.push(kelpMat);
+
+    this.kelpMesh = new THREE.InstancedMesh(kelpGeo, kelpMat, KELP_COUNT);
+    this.kelpMesh.name = 'GiantKelpForest';
+    this.kelpMesh.frustumCulled = false;
+    this.kelpMesh.boundingSphere = null;
+    this.batches.push({ mesh: this.kelpMesh, maxCount: 0 });
+    this.group.add(this.kelpMesh);
+
+    for (let i = 0; i < REEF_SLOT_COUNT; i++) {
+      this.slots.push({ cx: 0, cz: 0, active: false });
     }
-    grassMesh.count = gPlaced;
-    grassMesh.instanceMatrix.needsUpdate = true;
-    if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
-    this.batches.push({ mesh: grassMesh, maxCount: gPlaced });
-    this.group.add(grassMesh);
+    this.batches[0].maxCount = BOULDER_COUNT;
+    this.batches[1].maxCount = TABLE_CORAL_COUNT;
+    this.batches[2].maxCount = BRAIN_CORAL_COUNT;
+    this.batches[3].maxCount = STAGHORN_CORAL_COUNT;
+    this.batches[4].maxCount = SEA_FAN_COUNT;
+    this.batches[5].maxCount = SEAGRASS_COUNT;
+    this.batches[6].maxCount = KELP_COUNT;
+
+    this.update(0, 0, 54, 0, 0);
   }
 
-  public setDensityScale(scale: number): void {
-    const clamped = Math.max(0.1, Math.min(1, scale));
+  private parkInstance(mesh: THREE.InstancedMesh, index: number): void {
+    this.dummy.position.set(0, -10000, 0);
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.scale.set(0, 0, 0);
+    this.dummy.updateMatrix();
+    mesh.setMatrixAt(index, this.dummy.matrix);
+  }
+
+  private populateChunkSlot(
+    slotIdx: number,
+    cx: number,
+    cz: number,
+    worldOriginX: number,
+    worldOriginZ: number,
+  ): void {
+    const slot = this.slots[slotIdx];
+    slot.cx = cx;
+    slot.cz = cz;
+    slot.active = true;
+
+    const baseWorldX = cx * REEF_CHUNK_SIZE;
+    const baseWorldZ = cz * REEF_CHUNK_SIZE;
+    const dummy = this.dummy;
+    const color = this.color;
+
+    // 1. Boulders — deterministic per-chunk seed & world coordinates
+    {
+      const rng = createRng(hashChunkSeed(cx, cz, SALT_BOULDER));
+      const palette = ['#7d8882', '#6b7778', '#8d8776', '#5c696d'];
+      const start = slotIdx * BOULDERS_PER_CHUNK;
+      let placed = 0;
+      let attempts = 0;
+      while (placed < BOULDERS_PER_CHUNK && attempts < BOULDERS_PER_CHUNK * 10) {
+        attempts++;
+        const wx = baseWorldX + rng() * REEF_CHUNK_SIZE;
+        const wz = baseWorldZ + rng() * REEF_CHUNK_SIZE;
+        if (isNearSpawn(wx, wz)) continue;
+        const y = getTerrainHeight(wx, wz);
+        const slope = getTerrainSlope(wx, wz);
+        if (y < -120 || y > -4 || slope >= 0.78) continue;
+
+        const s = 0.8 + rng() * 2.1;
+        dummy.position.set(wx - worldOriginX, y - s * 0.28, wz - worldOriginZ);
+        dummy.rotation.set((rng() - 0.5) * 0.25, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
+        dummy.scale.set(s * (0.85 + rng() * 0.45), s * (0.65 + rng() * 0.55), s * (0.85 + rng() * 0.45));
+        dummy.updateMatrix();
+        this.boulderMesh.setMatrixAt(start + placed, dummy.matrix);
+        color.set(palette[Math.floor(rng() * palette.length)]);
+        this.boulderMesh.setColorAt(start + placed, color);
+        placed++;
+      }
+      for (let i = placed; i < BOULDERS_PER_CHUNK; i++) {
+        this.parkInstance(this.boulderMesh, start + i);
+      }
+    }
+
+    // 2. Hard Corals (Table, Brain, Staghorn)
+    const coralPalette = ['#c87a5e', '#d1a15c', '#a96b7c', '#6c9c87', '#b8856b', '#879468'];
+    const placeHard = (
+      mesh: THREE.InstancedMesh,
+      salt: number,
+      perChunk: number,
+      minScale: number,
+      maxScale: number,
+      embedOffset: number,
+    ): void => {
+      const rng = createRng(hashChunkSeed(cx, cz, salt));
+      const start = slotIdx * perChunk;
+      let cPlaced = 0;
+      let cAttempts = 0;
+      while (cPlaced < perChunk && cAttempts < perChunk * 12) {
+        cAttempts++;
+        const wx = baseWorldX + rng() * REEF_CHUNK_SIZE;
+        const wz = baseWorldZ + rng() * REEF_CHUNK_SIZE;
+        if (isNearSpawn(wx, wz)) continue;
+        const y = getTerrainHeight(wx, wz);
+        const slope = getTerrainSlope(wx, wz);
+        if (y < -42 || y > -6 || slope >= 0.55) continue;
+
+        const s = minScale + rng() * (maxScale - minScale);
+        dummy.position.set(wx - worldOriginX, y - embedOffset * s, wz - worldOriginZ);
+        dummy.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
+        dummy.scale.set(s, s * (0.85 + rng() * 0.3), s);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(start + cPlaced, dummy.matrix);
+        color.set(coralPalette[Math.floor(rng() * coralPalette.length)]);
+        color.offsetHSL((rng() - 0.5) * 0.03, (rng() - 0.5) * 0.06, (rng() - 0.5) * 0.06);
+        mesh.setColorAt(start + cPlaced, color);
+        cPlaced++;
+      }
+      for (let i = cPlaced; i < perChunk; i++) {
+        this.parkInstance(mesh, start + i);
+      }
+    };
+
+    placeHard(this.tableMesh, SALT_TABLE, TABLE_CORAL_PER_CHUNK, 0.75, 1.85, 0.18);
+    placeHard(this.brainMesh, SALT_BRAIN, BRAIN_CORAL_PER_CHUNK, 0.65, 1.65, 0.22);
+    placeHard(this.staghornMesh, SALT_STAGHORN, STAGHORN_CORAL_PER_CHUNK, 0.7, 1.6, 0.14);
+
+    // 3. Sea Fans
+    {
+      const rng = createRng(hashChunkSeed(cx, cz, SALT_SEA_FAN));
+      const palette = ['#b46a64', '#a56e8c', '#c18e58', '#6a9688'];
+      const start = slotIdx * SEA_FAN_PER_CHUNK;
+      let fPlaced = 0;
+      let fAttempts = 0;
+      while (fPlaced < SEA_FAN_PER_CHUNK && fAttempts < SEA_FAN_PER_CHUNK * 12) {
+        fAttempts++;
+        const wx = baseWorldX + rng() * REEF_CHUNK_SIZE;
+        const wz = baseWorldZ + rng() * REEF_CHUNK_SIZE;
+        if (isNearSpawn(wx, wz)) continue;
+        const y = getTerrainHeight(wx, wz);
+        const slope = getTerrainSlope(wx, wz);
+        if (y < -68 || y > -7 || slope >= 0.62) continue;
+
+        const s = 0.65 + rng() * 1.1;
+        dummy.position.set(wx - worldOriginX, y - 0.12 * s, wz - worldOriginZ);
+        dummy.rotation.set((rng() - 0.5) * 0.18, rng() * Math.PI * 2, (rng() - 0.5) * 0.18);
+        dummy.scale.setScalar(s);
+        dummy.updateMatrix();
+        this.seaFanMesh.setMatrixAt(start + fPlaced, dummy.matrix);
+        color.set(palette[Math.floor(rng() * palette.length)]);
+        this.seaFanMesh.setColorAt(start + fPlaced, color);
+        fPlaced++;
+      }
+      for (let i = fPlaced; i < SEA_FAN_PER_CHUNK; i++) {
+        this.parkInstance(this.seaFanMesh, start + i);
+      }
+    }
+
+    // 4. Seagrass Tufts
+    {
+      const rng = createRng(hashChunkSeed(cx, cz, SALT_SEAGRASS));
+      const palette = ['#4b7e54', '#5c8c58', '#6a9150', '#3f6e4e', '#769156'];
+      const start = slotIdx * SEAGRASS_PER_CHUNK;
+      let gPlaced = 0;
+      let gAttempts = 0;
+      while (gPlaced < SEAGRASS_PER_CHUNK && gAttempts < SEAGRASS_PER_CHUNK * 8) {
+        gAttempts++;
+        const wx = baseWorldX + rng() * REEF_CHUNK_SIZE;
+        const wz = baseWorldZ + rng() * REEF_CHUNK_SIZE;
+        if (isNearSpawn(wx, wz, 6)) continue;
+        const y = getTerrainHeight(wx, wz);
+        const slope = getTerrainSlope(wx, wz);
+        if (y < -36 || y > -7 || slope >= 0.35) continue;
+
+        const s = 0.65 + rng() * 0.9;
+        dummy.position.set(wx - worldOriginX, y - 0.08, wz - worldOriginZ);
+        dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+        dummy.scale.set(s, s * (0.75 + rng() * 0.6), s);
+        dummy.updateMatrix();
+        this.grassMesh.setMatrixAt(start + gPlaced, dummy.matrix);
+        color.set(palette[Math.floor(rng() * palette.length)]);
+        color.offsetHSL((rng() - 0.5) * 0.02, 0, (rng() - 0.5) * 0.05);
+        this.grassMesh.setColorAt(start + gPlaced, color);
+        gPlaced++;
+      }
+      for (let i = gPlaced; i < SEAGRASS_PER_CHUNK; i++) {
+        this.parkInstance(this.grassMesh, start + i);
+      }
+    }
+
+    // 5. Giant Kelp Forest
+    {
+      const rng = createRng(hashChunkSeed(cx, cz, SALT_KELP));
+      const palette = ['#2f6b3e', '#3c7a49', '#4a8543', '#27593a'];
+      const start = slotIdx * KELP_PER_CHUNK;
+      let kPlaced = 0;
+      let attempts = 0;
+      while (kPlaced < KELP_PER_CHUNK && attempts < KELP_PER_CHUNK * 12) {
+        attempts++;
+        const wx = baseWorldX + rng() * REEF_CHUNK_SIZE;
+        const wz = baseWorldZ + rng() * REEF_CHUNK_SIZE;
+        const y = getTerrainHeight(wx, wz);
+        const slope = getTerrainSlope(wx, wz);
+        if (y < -48 || y > -9 || slope >= 0.45) continue;
+
+        const heightScale = 0.72 + rng() * 0.58;
+        dummy.position.set(wx - worldOriginX, y - 0.3, wz - worldOriginZ);
+        dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+        dummy.scale.set(0.85 + rng() * 0.45, heightScale, 0.85 + rng() * 0.45);
+        dummy.updateMatrix();
+        this.kelpMesh.setMatrixAt(start + kPlaced, dummy.matrix);
+        color.set(palette[Math.floor(rng() * palette.length)]);
+        this.kelpMesh.setColorAt(start + kPlaced, color);
+        kPlaced++;
+      }
+      for (let i = kPlaced; i < KELP_PER_CHUNK; i++) {
+        this.parkInstance(this.kelpMesh, start + i);
+      }
+    }
+  }
+
+  private markAllBatchesDirty(): void {
+    for (let i = 0; i < this.batches.length; i++) {
+      const mesh = this.batches[i].mesh;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private applyDensityCounts(): void {
     for (let i = 0; i < this.batches.length; i++) {
       const batch = this.batches[i];
-      batch.mesh.count = Math.max(1, Math.round(batch.maxCount * clamped));
+      // Keep full capacity active so chunk slots stay contiguous and visible props never pop out.
+      batch.mesh.count = batch.maxCount;
     }
   }
 
-  public update(elapsedTime: number): void {
+  public shiftOrigin(dx: number, dz: number): void {
+    for (let b = 0; b < this.batches.length; b++) {
+      const mesh = this.batches[b].mesh;
+      const arr = mesh.instanceMatrix.array as Float32Array;
+      const count = mesh.count;
+      for (let i = 0; i < count; i++) {
+        const base = i * 16;
+        arr[base + 12] -= dx;
+        arr[base + 14] -= dz;
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  public setDensityScale(_scale: number): void {
+    this.applyDensityCounts();
+  }
+
+  public update(
+    elapsedTime: number,
+    worldX = 0,
+    worldZ = 54,
+    worldOriginX = 0,
+    worldOriginZ = 0,
+  ): void {
     this.sharedUniforms.uTime.value = elapsedTime;
+    const targetCx = Math.floor(worldX / REEF_CHUNK_SIZE);
+    const targetCz = Math.floor(worldZ / REEF_CHUNK_SIZE);
+    if (targetCx === this.centerChunkX && targetCz === this.centerChunkZ) {
+      return;
+    }
+
+    const isInitial = Number.isNaN(this.centerChunkX);
+    this.centerChunkX = targetCx;
+    this.centerChunkZ = targetCz;
+
+    this.freeSlotIndices.length = 0;
+    for (let i = 0; i < REEF_SLOT_COUNT; i++) {
+      const slot = this.slots[i];
+      if (
+        !slot.active ||
+        isInitial ||
+        Math.abs(slot.cx - targetCx) > REEF_GRID_RADIUS ||
+        Math.abs(slot.cz - targetCz) > REEF_GRID_RADIUS
+      ) {
+        slot.active = false;
+        this.freeSlotIndices.push(i);
+      }
+    }
+
+    let changed = false;
+    let freeCursor = 0;
+    for (let dz = -REEF_GRID_RADIUS; dz <= REEF_GRID_RADIUS; dz++) {
+      for (let dx = -REEF_GRID_RADIUS; dx <= REEF_GRID_RADIUS; dx++) {
+        const cx = targetCx + dx;
+        const cz = targetCz + dz;
+        let exists = false;
+        for (let i = 0; i < REEF_SLOT_COUNT; i++) {
+          const slot = this.slots[i];
+          if (slot.active && slot.cx === cx && slot.cz === cz) {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists && freeCursor < this.freeSlotIndices.length) {
+          const slotIdx = this.freeSlotIndices[freeCursor++];
+          this.populateChunkSlot(slotIdx, cx, cz, worldOriginX, worldOriginZ);
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.markAllBatchesDirty();
+      this.applyDensityCounts();
+    }
   }
 
   public getInspectableTargets(): Array<{ object: THREE.Object3D; speciesKey: 'tableCoral' | 'brainCoral' | 'staghornCoral' | 'seaFan' }> {

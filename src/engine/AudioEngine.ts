@@ -36,6 +36,7 @@ export class AudioEngine {
   private lastSonarTimeMs = -SONAR_COOLDOWN_MS;
   private lastBubbleTimeMs = 0;
   private nextAmbientBubbleMs = 2400;
+  private lastWhaleCallTimeMs = -18000;
   private prevDepthMeters = 11.5;
 
   public get isUnlocked(): boolean {
@@ -432,6 +433,64 @@ export class AudioEngine {
     osc.stop(now + duration + 0.03);
     osc.onended = () => {
       osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  /**
+   * Triggers a sparse, haunting, distance-attenuated Humpback Whale call when within ~120m.
+   */
+  public maybePlayWhaleSong(closestWhaleDistance: number): void {
+    if (this.disposed || !this.ctx || !this.masterGain || !this.unlocked || this.muted || this.hidden) {
+      return;
+    }
+    if (closestWhaleDistance > 120 || this.ctx.state !== 'running') return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastWhaleCallTimeMs < 14000) return;
+    this.lastWhaleCallTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const master = this.masterGain;
+    const now = ctx.currentTime;
+    const atten = Math.max(0.08, 1 - closestWhaleDistance / 120);
+    const peak = 0.085 * atten;
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(165, now);
+    osc1.frequency.exponentialRampToValueAtTime(248, now + 1.1);
+    osc1.frequency.exponentialRampToValueAtTime(118, now + 3.8);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'triangle';
+    osc2.frequency.setValueAtTime(330, now);
+    osc2.frequency.exponentialRampToValueAtTime(496, now + 1.1);
+    osc2.frequency.exponentialRampToValueAtTime(236, now + 3.8);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 620;
+    filter.Q.value = 1.4;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(peak, now + 0.65);
+    gain.gain.exponentialRampToValueAtTime(peak * 0.45, now + 2.2);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 4.1);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 4.2);
+    osc2.stop(now + 4.2);
+    osc1.onended = () => {
+      osc1.disconnect();
+      osc2.disconnect();
       filter.disconnect();
       gain.disconnect();
     };

@@ -360,6 +360,7 @@ export class FishSystem {
       const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, count);
       mesh.name = spec.name;
       mesh.frustumCulled = false;
+      mesh.boundingSphere = null;
 
       for (let i = 0; i < count; i++) {
         const bIdx = indices[i];
@@ -390,6 +391,10 @@ export class FishSystem {
     this.syncMatrices();
   }
 
+  public shiftOrigin(dx: number, dz: number): void {
+    this.sim.shiftOrigin(dx, dz);
+  }
+
   public setDensityScale(scale: number): void {
     const clamped = Math.max(0.1, Math.min(1, scale));
     for (let b = 0; b < this.batches.length; b++) {
@@ -398,9 +403,30 @@ export class FishSystem {
     }
   }
 
-  public update(dt: number, elapsedTime: number, cameraPos: THREE.Vector3): void {
+  public update(
+    dt: number,
+    elapsedTime: number,
+    cameraPos: THREE.Vector3,
+    sharkPositions?: Float32Array,
+    sharkCount = 0,
+    fwdX = 0,
+    fwdZ = -1,
+    worldOriginX = 0,
+    worldOriginZ = 0,
+  ): void {
     this.uniforms.uTime.value = elapsedTime;
-    this.sim.update(dt, cameraPos.x, cameraPos.y, cameraPos.z);
+    this.sim.update(
+      dt,
+      cameraPos.x,
+      cameraPos.y,
+      cameraPos.z,
+      sharkPositions,
+      sharkCount,
+      fwdX,
+      fwdZ,
+      worldOriginX,
+      worldOriginZ,
+    );
     this.syncMatrices();
   }
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { WORLD_SIZE } from '../sim/terrainMath';
 
+const SURFACE_SIZE = 520;
 const GOD_RAY_COUNT = 22;
 
 function createRng(seed: number): () => number {
@@ -31,6 +31,7 @@ export class WaterSurface {
     uFogColor: { value: THREE.Color };
     uFogDensity: { value: number };
     uDepthMeters: { value: number };
+    uWorldOffset: { value: THREE.Vector2 };
   };
 
   private readonly rayUniforms: {
@@ -48,10 +49,11 @@ export class WaterSurface {
       uFogColor: { value: new THREE.Color('#168fb8') },
       uFogDensity: { value: 0.011 },
       uDepthMeters: { value: 12 },
+      uWorldOffset: { value: new THREE.Vector2(0, 0) },
     };
 
     // Underside water surface at Y = 0, rotated to face -Y (downward toward camera).
-    this.surfaceGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 1, 1);
+    this.surfaceGeo = new THREE.PlaneGeometry(SURFACE_SIZE, SURFACE_SIZE, 1, 1);
     this.surfaceGeo.rotateX(Math.PI / 2);
 
     this.surfaceMat = new THREE.ShaderMaterial({
@@ -72,6 +74,7 @@ export class WaterSurface {
         uniform vec3 uFogColor;
         uniform float uFogDensity;
         uniform float uDepthMeters;
+        uniform vec2 uWorldOffset;
         varying vec3 vWorldPos;
 
         float wavePattern(vec2 p, float t) {
@@ -90,7 +93,7 @@ export class WaterSurface {
           float upDot = clamp(viewDir.y, 0.0, 1.0);
           float snell = smoothstep(0.46, 0.82, upDot);
 
-          float ripple = wavePattern(vWorldPos.xz, uTime);
+          float ripple = wavePattern(vWorldPos.xz + uWorldOffset, uTime);
           vec3 deepBlue = vec3(0.03, 0.22, 0.38);
           vec3 midTurquoise = vec3(0.10, 0.56, 0.72);
           vec3 sunlitCore = vec3(0.76, 0.97, 1.0);
@@ -152,7 +155,6 @@ export class WaterSurface {
           vec4 worldPos = modelMatrix * localPos;
           vec3 worldNormal = normalize(mat3(modelMatrix) * localNormal);
           vec3 toCam = normalize(cameraPosition - worldPos.xyz);
-          // Fade softly when viewed edge-on or very close to camera.
           vViewFade = smoothstep(0.08, 0.55, abs(dot(worldNormal, toCam)));
           float camDist = length(cameraPosition - worldPos.xyz);
           vDistFade = smoothstep(2.5, 10.0, camDist) * (1.0 - smoothstep(85.0, 145.0, camDist));
@@ -170,11 +172,9 @@ export class WaterSurface {
         varying float vDistFade;
 
         void main() {
-          // Horizontal bell fade (zero hard quad edges).
           float xFade = sin(vUv.x * 3.14159265);
           xFade = xFade * xFade;
 
-          // Vertical fade: brightest near surface (vUv.y=1), tapers softly to seabed.
           float topFade = smoothstep(1.0, 0.84, vUv.y);
           float bottomFade = smoothstep(0.0, 0.55, vUv.y);
           float yFade = topFade * bottomFade;
@@ -196,8 +196,8 @@ export class WaterSurface {
     const rng = createRng(994411);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < GOD_RAY_COUNT; i++) {
-      const x = (rng() * 2 - 1) * 95;
-      const z = 5 + rng() * 95;
+      const x = (rng() * 2 - 1) * 90;
+      const z = (rng() * 2 - 1) * 90;
       const height = 28 + rng() * 12;
       const width = 4.5 + rng() * 6.5;
 
@@ -225,12 +225,22 @@ export class WaterSurface {
     depthMeters: number,
     fogColor: THREE.Color,
     fogDensity = 0.012,
+    cameraX = 0,
+    cameraZ = 0,
+    worldOriginX = 0,
+    worldOriginZ = 0,
   ): void {
+    // Recenter water plane and god rays seamlessly to the diver's horizontal position
+    this.surfaceMesh.position.x = cameraX;
+    this.surfaceMesh.position.z = cameraZ;
+    this.surfaceUniforms.uWorldOffset.value.set(worldOriginX, worldOriginZ);
     this.surfaceUniforms.uTime.value = elapsedTime;
     this.surfaceUniforms.uFogColor.value.copy(fogColor);
     this.surfaceUniforms.uFogDensity.value = fogDensity;
     this.surfaceUniforms.uDepthMeters.value = depthMeters;
 
+    this.rayMesh.position.x = cameraX;
+    this.rayMesh.position.z = cameraZ;
     this.rayUniforms.uTime.value = elapsedTime;
     this.rayUniforms.uFogColor.value.copy(fogColor);
     const fade = 1 - Math.max(0, Math.min(1, (depthMeters - 16) / 19));

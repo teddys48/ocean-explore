@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import type { BiomeWeights } from '../sim/terrainMath';
 import {
   createAtmosphereSample,
+  sampleAtmosphere,
   sampleAtmosphereAtDepth,
   type AtmosphereSample,
   type ZoneId,
@@ -53,8 +55,12 @@ export class AtmosphereSystem {
     this.scene.add(this.sunLight);
   }
 
-  public update(depthMeters: number): void {
-    sampleAtmosphereAtDepth(depthMeters, this.sample);
+  public update(depthMeters: number, biomeWeights?: BiomeWeights): void {
+    if (biomeWeights) {
+      sampleAtmosphere(depthMeters, biomeWeights, this.sample);
+    } else {
+      sampleAtmosphereAtDepth(depthMeters, this.sample);
+    }
 
     this.fog.color.setRGB(
       this.sample.fogColor.r,
