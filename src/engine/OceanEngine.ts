@@ -70,7 +70,7 @@ export class OceanEngine {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly canvas: HTMLCanvasElement;
-  private readonly clock: THREE.Clock;
+  private readonly timer: THREE.Timer;
   private readonly postProcessing: PostProcessing;
   private readonly audio: AudioEngine;
 
@@ -192,7 +192,7 @@ export class OceanEngine {
     this.scene = new THREE.Scene();
 
     this.camera = new THREE.PerspectiveCamera(62, width / height, 0.25, 360);
-    this.clock = new THREE.Clock();
+    this.timer = new THREE.Timer();
 
     this.audio = new AudioEngine();
     this.audio.setMuted(this.prefs.audioMuted);
@@ -454,8 +454,9 @@ export class OceanEngine {
     const hidden = document.hidden;
     this.audio.setHidden(hidden);
     if (!hidden) {
-      // Flush accumulated clock delta so returning from background causes zero physics jump.
-      this.clock.getDelta();
+      // Flush accumulated timer delta so returning from background causes zero physics jump.
+      this.timer.update();
+      this.timer.getDelta();
     }
   }
 
@@ -596,7 +597,8 @@ export class OceanEngine {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animateBound);
 
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    this.timer.update();
+    const dt = Math.min(this.timer.getDelta(), 0.05);
     if (document.hidden) return;
 
     this.elapsedTime += dt;
