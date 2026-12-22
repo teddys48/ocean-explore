@@ -31,6 +31,7 @@
 
   let settingsOpen = $state(false);
   let fieldGuideOpen = $state(false);
+  let cleanView = $state(false);
   const totalSpeciesCount = Object.keys(SPECIES_CATALOG).length;
 
   function handleHudKeydown(e: KeyboardEvent): void {
@@ -39,7 +40,15 @@
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
       return;
     }
-    if (e.code === 'KeyJ') {
+    if (e.code === 'KeyH') {
+      cleanView = !cleanView;
+      if (cleanView) {
+        settingsOpen = false;
+        fieldGuideOpen = false;
+      }
+      return;
+    }
+    if (e.code === 'KeyJ' && !cleanView) {
       fieldGuideOpen = !fieldGuideOpen;
     }
   }
@@ -76,6 +85,16 @@
 <svelte:window onkeydown={handleHudKeydown} />
 
 <div class="hud-root" aria-live="polite">
+  {#if cleanView}
+    <button
+      class="clean-view-restore"
+      type="button"
+      onclick={() => (cleanView = false)}
+      title="Exit Clean View (H)"
+    >
+      [H] Show HUD
+    </button>
+  {:else}
   <header class="hud-top">
     <div class="hud-left">
       <div class="hud-card depth-card">
@@ -162,6 +181,19 @@
         </button>
 
         <button
+          class={['action-btn', cleanView && 'active']}
+          type="button"
+          onclick={() => {
+            cleanView = true;
+            settingsOpen = false;
+            fieldGuideOpen = false;
+          }}
+          title="Hide HUD for Clean View (H)"
+        >
+          <span>[H] Clean</span>
+        </button>
+
+        <button
           class={['action-btn', settingsOpen && 'active']}
           type="button"
           data-settings-toggle
@@ -229,6 +261,7 @@
   <footer class="hud-bottom">
     <ControlsHint />
   </footer>
+  {/if}
 </div>
 
 <style>
@@ -561,5 +594,29 @@
   .hud-bottom {
     display: flex;
     justify-content: center;
+  }
+
+  .clean-view-restore {
+    position: fixed;
+    top: 16px;
+    right: 18px;
+    pointer-events: auto;
+    cursor: pointer;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(6, 20, 32, 0.28);
+    border: 1px solid rgba(173, 226, 255, 0.18);
+    color: rgba(235, 248, 255, 0.45);
+    font-size: 0.72rem;
+    font-weight: 500;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    transition: opacity 160ms ease, background 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+
+  .clean-view-restore:hover {
+    background: rgba(12, 42, 64, 0.72);
+    border-color: rgba(173, 226, 255, 0.45);
+    color: rgba(235, 248, 255, 0.95);
   }
 </style>

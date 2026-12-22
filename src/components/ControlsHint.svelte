@@ -21,6 +21,8 @@
       <span class="sep">·</span>
       <span><kbd>M</kbd> Mute</span>
       <span class="sep">·</span>
+      <span><kbd>H</kbd> Clean View</span>
+      <span class="sep">·</span>
       <span><kbd>Click</kbd> Inspect</span>
       <span class="sep">·</span>
       <span>
