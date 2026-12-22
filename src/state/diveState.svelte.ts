@@ -30,6 +30,7 @@ export interface PoiPingState {
   name: string;
   bearingDeg: number;
   distanceMeters: number;
+  isRare?: boolean;
 }
 
 export const diveState = $state({
@@ -67,7 +68,10 @@ export function recordDiscovery(species: SpeciesInfo, totalCount: number): void 
   const next = [...diveState.discoveredIds, species.id];
   diveState.discoveredIds = next;
   saveDiscoveries(next);
-  diveState.discoveryToast = `New Species Logged: ${species.commonName} (${next.length} / ${totalCount})`;
+  const isRare = species.rarity === 'Rare' || species.rarity === 'Legendary';
+  diveState.discoveryToast = isRare
+    ? `★ Rare Encounter Logged: ${species.commonName} (${next.length} / ${totalCount})`
+    : `New Species Logged: ${species.commonName} (${next.length} / ${totalCount})`;
   if (toastTimeoutId !== null) {
     window.clearTimeout(toastTimeoutId);
   }

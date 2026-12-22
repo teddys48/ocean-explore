@@ -13,6 +13,8 @@
   const allEntries = Object.values(SPECIES_CATALOG);
   const totalCount = allEntries.length;
 
+  const rareEntries = allEntries.filter((e) => e.rarity === 'Rare' || e.rarity === 'Legendary');
+
   const GROUPS: Array<{ label: string; match: (zone: string) => boolean }> = [
     { label: 'Sunlight Zone', match: (z) => z.includes('Sunlight') || z.includes('Coral') || z.includes('Kelp') },
     { label: 'Twilight Zone', match: (z) => z.includes('Twilight') },
@@ -21,7 +23,7 @@
   ];
 
   const groupedEntries = $derived.by(() => {
-    const used = new Set<string>();
+    const used = new Set<string>(rareEntries.map((e) => e.id));
     return GROUPS.map((group) => {
       const items: SpeciesInfo[] = [];
       for (const entry of allEntries) {
@@ -78,6 +80,33 @@
       </header>
 
       <div class="guide-body">
+        {#if rareEntries.length > 0}
+          <section class="zone-section rare-section">
+            <h3>★ Rare &amp; Legendary Encounters</h3>
+            <div class="entry-grid">
+              {#each rareEntries as entry (entry.id)}
+                <article class={['entry-card', !diveState.discoveredIds.includes(entry.id) && 'entry-locked']}>
+                  {#if diveState.discoveredIds.includes(entry.id)}
+                    <div class="entry-top">
+                      <span class="entry-name">{entry.commonName}</span>
+                      <span class="entry-cat">{entry.rarity}</span>
+                    </div>
+                    <div class="entry-sci">{entry.scientificName} · {entry.depthRange}</div>
+                    <p class="entry-summary">{entry.summary}</p>
+                    <p class="entry-fact">{entry.funFact}</p>
+                  {:else}
+                    <div class="entry-top">
+                      <span class="entry-name">???</span>
+                      <span class="entry-cat">{entry.rarity}</span>
+                    </div>
+                    <p class="entry-summary">Rumored in {entry.zone} ({entry.depthRange}). Watch for a golden sonar signal.</p>
+                  {/if}
+                </article>
+              {/each}
+            </div>
+          </section>
+        {/if}
+
         {#each groupedEntries as group (group.label)}
           <section class="zone-section">
             <h3>{group.label}</h3>

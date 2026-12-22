@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createBiomeSample, getTerrainHeight, sampleBiomeAt } from '../sim/terrainMath';
 import { applyInfiniteBounds } from '../entities/InspectRegistry';
+import { applySonarPulse, type SonarPulseUniforms } from '../shaders/sonar.glsl';
 
 export const MACRO_CELL_SIZE = 320;
 const ACTIVE_RADIUS_CELLS = 1; // 3x3 macro-cells around diver
 const MAX_CELLS = (ACTIVE_RADIUS_CELLS * 2 + 1) * (ACTIVE_RADIUS_CELLS * 2 + 1);
 
-export type LandmarkKind = 'sea_arch' | 'shipwreck' | 'brine_pool';
+export type LandmarkKind = 'sea_arch' | 'shipwreck' | 'brine_pool' | 'bathysphere' | 'monolith';
 
 export interface LandmarkInfo {
   cellX: number;
@@ -48,8 +49,19 @@ export function getLandmarkInCell(cellX: number, cellZ: number, out: LandmarkInf
   out.worldZ = worldZ;
 
   if (_queryBiome.biomeId === 'abyssal_basin' || y < -110) {
-    out.kind = 'brine_pool';
-    out.name = 'Abyssal Brine Pool';
+    if (rx > 0.55) {
+      out.kind = 'bathysphere';
+      out.name = 'Sunken Research Bathysphere';
+    } else {
+      out.kind = 'brine_pool';
+      out.name = 'Abyssal Brine Pool';
+    }
+  } else if (
+    (_queryBiome.biomeId === 'kelp_forest' || _queryBiome.biomeId === 'twilight_canyon') &&
+    rz > 0.58
+  ) {
+    out.kind = 'monolith';
+    out.name = 'Ancient Monolith Ruins';
   } else if (_queryBiome.biomeId === 'kelp_forest' || (y >= -42 && y <= -14 && rx > 0.45)) {
     out.kind = 'shipwreck';
     out.name = 'Sunken Shipwreck';
@@ -161,6 +173,64 @@ function buildBrinePoolGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+function buildBathysphereGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const pod = new THREE.SphereGeometry(2.6, 16, 12);
+  pod.translate(0, 2.6, 0);
+  parts.push(pod);
+
+  const collar = new THREE.CylinderGeometry(0.95, 1.15, 0.7, 12);
+  collar.rotateX(Math.PI / 2);
+  collar.translate(0, 2.7, 2.4);
+  parts.push(collar);
+
+  const tether = new THREE.CylinderGeometry(0.09, 0.09, 6.2, 6);
+  tether.rotateZ(0.28);
+  tether.translate(0.9, 7.2, -0.3);
+  parts.push(tether);
+
+  const beacon = new THREE.SphereGeometry(0.32, 8, 6);
+  beacon.translate(0, 5.45, 0);
+  parts.push(beacon);
+
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (!merged) throw new Error('Failed to build Bathysphere geometry');
+
+  const count = merged.attributes.position.count;
+  const posAttr = merged.attributes.position as THREE.BufferAttribute;
+  const beaconMask = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    beaconMask[i] = posAttr.getY(i) > 5.0 ? 1.0 : 0.0;
+  }
+  merged.setAttribute('aBeaconMask', new THREE.BufferAttribute(beaconMask, 1));
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function buildMonolithGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const configs = [
+    { x: -3.2, z: -1.4, h: 11.5, rz: 0.14, rx: -0.06 },
+    { x: 2.8, z: -2.2, h: 9.2, rz: -0.18, rx: 0.08 },
+    { x: -0.8, z: 3.1, h: 7.4, rz: 0.22, rx: 0.12 },
+    { x: 3.8, z: 2.0, h: 5.8, rz: -0.32, rx: -0.1 },
+  ];
+  for (const c of configs) {
+    const pillar = new THREE.BoxGeometry(1.65, c.h, 1.35);
+    pillar.translate(0, c.h * 0.45, 0);
+    pillar.rotateX(c.rx);
+    pillar.rotateZ(c.rz);
+    pillar.translate(c.x, 0, c.z);
+    parts.push(pillar);
+  }
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (!merged) throw new Error('Failed to build Monolith geometry');
+  merged.computeVertexNormals();
+  return merged;
+}
+
 export class LandmarksSystem {
   public readonly group: THREE.Group;
 
@@ -175,6 +245,14 @@ export class LandmarksSystem {
   private readonly brineGeo: THREE.BufferGeometry;
   private readonly brineMat: THREE.ShaderMaterial;
   private readonly brineMesh: THREE.InstancedMesh;
+
+  private readonly bathyGeo: THREE.BufferGeometry;
+  private readonly bathyMat: THREE.MeshStandardMaterial;
+  private readonly bathyMesh: THREE.InstancedMesh;
+
+  private readonly monoGeo: THREE.BufferGeometry;
+  private readonly monoMat: THREE.MeshStandardMaterial;
+  private readonly monoMesh: THREE.InstancedMesh;
 
   private readonly brineUniforms = {
     uTime: { value: 0 },
@@ -195,7 +273,7 @@ export class LandmarksSystem {
     distSq: 0,
   };
 
-  constructor(initialWorldX = 0, initialWorldZ = 0) {
+  constructor(initialWorldX = 0, initialWorldZ = 0, sonarUniforms?: SonarPulseUniforms) {
     this.group = new THREE.Group();
     this.group.name = 'MacroGridLandmarks';
 
@@ -263,6 +341,89 @@ export class LandmarksSystem {
     applyInfiniteBounds(this.brineMesh);
     this.group.add(this.brineMesh);
 
+    this.bathyGeo = buildBathysphereGeometry();
+    this.bathyMat = new THREE.MeshStandardMaterial({
+      color: '#4e585f',
+      roughness: 0.72,
+      metalness: 0.48,
+    });
+    this.bathyMat.customProgramCacheKey = () => 'bathysphere-beacon-v1';
+    this.bathyMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.brineUniforms.uTime;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>
+        attribute float aBeaconMask;
+        varying float vBeaconMask;`,
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vBeaconMask = aBeaconMask;`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        varying float vBeaconMask;`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        float blink = smoothstep(0.35, 0.85, sin(uTime * 1.9) * 0.5 + 0.5);
+        totalEmissiveRadiance += vec3(2.85, 0.65, 0.18) * vBeaconMask * blink;`,
+      );
+    };
+    if (sonarUniforms) applySonarPulse(this.bathyMat, sonarUniforms);
+    this.bathyMesh = new THREE.InstancedMesh(this.bathyGeo, this.bathyMat, MAX_CELLS);
+    this.bathyMesh.name = 'SunkenBathyspheres';
+    this.bathyGeo.computeBoundingSphere();
+    this.bathyGeo.computeBoundingBox();
+    applyInfiniteBounds(this.bathyMesh);
+    this.group.add(this.bathyMesh);
+
+    this.monoGeo = buildMonolithGeometry();
+    this.monoMat = new THREE.MeshStandardMaterial({
+      color: '#344248',
+      roughness: 0.88,
+      metalness: 0.12,
+      flatShading: true,
+    });
+    this.monoMat.customProgramCacheKey = () => 'monolith-runes-v1';
+    this.monoMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.brineUniforms.uTime;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vMonoLocal;`,
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vMonoLocal = transformed;`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        varying vec3 vMonoLocal;`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        float runeBand = smoothstep(0.84, 0.96, abs(sin(vMonoLocal.y * 2.4 + vMonoLocal.x * 0.7)));
+        float pulse = 0.45 + 0.55 * sin(uTime * 1.15 + vMonoLocal.x * 0.4);
+        totalEmissiveRadiance += vec3(0.12, 0.95, 1.35) * runeBand * pulse * 0.65;`,
+      );
+    };
+    if (sonarUniforms) applySonarPulse(this.monoMat, sonarUniforms);
+    this.monoMesh = new THREE.InstancedMesh(this.monoGeo, this.monoMat, MAX_CELLS);
+    this.monoMesh.name = 'AncientMonoliths';
+    this.monoGeo.computeBoundingSphere();
+    this.monoGeo.computeBoundingBox();
+    applyInfiniteBounds(this.monoMesh);
+    this.group.add(this.monoMesh);
+
     this.rebuildAround(initialWorldX, initialWorldZ, 0, 0);
   }
 
@@ -271,6 +432,8 @@ export class LandmarksSystem {
       { object: this.archMesh, speciesKey: 'seaArch' },
       { object: this.shipMesh, speciesKey: 'shipwreck' },
       { object: this.brineMesh, speciesKey: 'brinePool' },
+      { object: this.bathyMesh, speciesKey: 'bathysphere' },
+      { object: this.monoMesh, speciesKey: 'monolith' },
     ];
   }
 
@@ -288,6 +451,8 @@ export class LandmarksSystem {
     let archCount = 0;
     let shipCount = 0;
     let brineCount = 0;
+    let bathyCount = 0;
+    let monoCount = 0;
 
     for (let dz = -ACTIVE_RADIUS_CELLS; dz <= ACTIVE_RADIUS_CELLS; dz++) {
       for (let dx = -ACTIVE_RADIUS_CELLS; dx <= ACTIVE_RADIUS_CELLS; dx++) {
@@ -313,6 +478,15 @@ export class LandmarksSystem {
           this.dummy.position.y = groundY + 0.45;
           this.dummy.updateMatrix();
           this.brineMesh.setMatrixAt(brineCount++, this.dummy.matrix);
+        } else if (this.info.kind === 'bathysphere' && bathyCount < MAX_CELLS) {
+          this.dummy.rotation.set(0.14, yaw, -0.18);
+          this.dummy.position.y = groundY - 0.3;
+          this.dummy.updateMatrix();
+          this.bathyMesh.setMatrixAt(bathyCount++, this.dummy.matrix);
+        } else if (this.info.kind === 'monolith' && monoCount < MAX_CELLS) {
+          this.dummy.position.y = groundY - 0.4;
+          this.dummy.updateMatrix();
+          this.monoMesh.setMatrixAt(monoCount++, this.dummy.matrix);
         }
       }
     }
@@ -323,6 +497,10 @@ export class LandmarksSystem {
     this.shipMesh.instanceMatrix.needsUpdate = true;
     this.brineMesh.count = brineCount;
     this.brineMesh.instanceMatrix.needsUpdate = true;
+    this.bathyMesh.count = bathyCount;
+    this.bathyMesh.instanceMatrix.needsUpdate = true;
+    this.monoMesh.count = monoCount;
+    this.monoMesh.instanceMatrix.needsUpdate = true;
   }
 
   public shiftOrigin(dx: number, dz: number): void {
@@ -332,6 +510,10 @@ export class LandmarksSystem {
     this.shipMesh.position.z -= dz;
     this.brineMesh.position.x -= dx;
     this.brineMesh.position.z -= dz;
+    this.bathyMesh.position.x -= dx;
+    this.bathyMesh.position.z -= dz;
+    this.monoMesh.position.x -= dx;
+    this.monoMesh.position.z -= dz;
   }
 
   public update(
@@ -349,6 +531,8 @@ export class LandmarksSystem {
       this.archMesh.position.set(0, 0, 0);
       this.shipMesh.position.set(0, 0, 0);
       this.brineMesh.position.set(0, 0, 0);
+      this.bathyMesh.position.set(0, 0, 0);
+      this.monoMesh.position.set(0, 0, 0);
       this.rebuildAround(worldX, worldZ, worldOriginX, worldOriginZ);
     }
   }
@@ -363,6 +547,12 @@ export class LandmarksSystem {
     this.brineGeo.dispose();
     this.brineMat.dispose();
     this.brineMesh.dispose();
+    this.bathyGeo.dispose();
+    this.bathyMat.dispose();
+    this.bathyMesh.dispose();
+    this.monoGeo.dispose();
+    this.monoMat.dispose();
+    this.monoMesh.dispose();
     this.group.clear();
   }
 }

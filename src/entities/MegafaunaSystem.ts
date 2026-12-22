@@ -5,11 +5,14 @@ import {
   applyAnglerfishShader,
   applyDumboOctopusShader,
   applyGiantSquidShader,
+  applyHammerheadSwimShader,
   applyMantaSwimShader,
   applyOarfishSwimShader,
   applySharkSwimShader,
   applySquidBiolumShader,
+  applySunfishSwimShader,
   applyTurtleSwimShader,
+  applyVampireSquidShader,
   applyWhaleSwimShader,
   createSiphonophoreMaterial,
   type MegafaunaUniforms,
@@ -39,7 +42,10 @@ export type MegafaunaSpeciesKey =
   | 'humpbackWhale'
   | 'giantOarfish'
   | 'giantSquid'
-  | 'dumboOctopus';
+  | 'dumboOctopus'
+  | 'hammerheadShark'
+  | 'oceanSunfish'
+  | 'vampireSquid';
 
 /**
  * Merges non-indexed BufferGeometries preserving position, normal, and optional custom float attribute.
@@ -433,6 +439,123 @@ function buildDumboOctopusGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+/**
+ * 10: Scalloped Hammerhead Shark (+Z cephalofoil head, +Y tall dorsal fin).
+ */
+function buildHammerheadGeometry(): THREE.BufferGeometry {
+  const parts: Array<{ geometry: THREE.BufferGeometry }> = [];
+
+  // Sleek fusiform body
+  const body = new THREE.SphereGeometry(0.46, 16, 10);
+  body.scale(0.72, 0.84, 4.35);
+  parts.push({ geometry: body });
+
+  // Distinctive T-shaped cephalofoil head
+  const hammer = new THREE.BoxGeometry(2.15, 0.22, 0.54);
+  hammer.translate(0, 0.04, 1.92);
+  parts.push({ geometry: hammer });
+
+  // Tall curved dorsal fin
+  const dorsal = new THREE.ConeGeometry(0.32, 1.28, 4);
+  dorsal.scale(0.2, 1.0, 1.45);
+  dorsal.rotateX(-0.32);
+  dorsal.translate(0, 0.82, 0.16);
+  parts.push({ geometry: dorsal });
+
+  // Pectoral fins
+  for (const side of [-1, 1]) {
+    const pec = new THREE.ConeGeometry(0.24, 1.38, 4);
+    pec.scale(0.18, 1.0, 1.2);
+    pec.rotateZ(side * -1.25);
+    pec.rotateY(side * -0.32);
+    pec.translate(side * 0.72, -0.18, 0.44);
+    parts.push({ geometry: pec });
+  }
+
+  // Swept heterocercal tail
+  const upperTail = new THREE.ConeGeometry(0.24, 1.45, 4);
+  upperTail.scale(0.18, 1.0, 1.0);
+  upperTail.rotateX(-Math.PI * 0.64);
+  upperTail.translate(0, 0.44, -2.18);
+  parts.push({ geometry: upperTail });
+
+  const lowerTail = new THREE.ConeGeometry(0.18, 0.82, 4);
+  lowerTail.scale(0.16, 1.0, 1.0);
+  lowerTail.rotateX(-Math.PI * 0.36);
+  lowerTail.translate(0, -0.26, -2.02);
+  parts.push({ geometry: lowerTail });
+
+  const merged = mergeGeometriesWithMask(parts);
+  parts.forEach((p) => p.geometry.dispose());
+  return merged;
+}
+
+/**
+ * 11: Ocean Sunfish / Mola mola (+Z mouth, +Y tall compressed disc + long dorsal/anal fins).
+ */
+function buildSunfishGeometry(): THREE.BufferGeometry {
+  const parts: Array<{ geometry: THREE.BufferGeometry }> = [];
+
+  // Compressed disc body
+  const disc = new THREE.SphereGeometry(1.15, 16, 12);
+  disc.scale(0.32, 1.05, 1.18);
+  parts.push({ geometry: disc });
+
+  // Tall dorsal fin
+  const dorsal = new THREE.ConeGeometry(0.38, 1.85, 6);
+  dorsal.scale(0.22, 1.0, 1.2);
+  dorsal.rotateX(-0.18);
+  dorsal.translate(0, 1.72, -0.45);
+  parts.push({ geometry: dorsal });
+
+  // Tall anal fin
+  const anal = new THREE.ConeGeometry(0.34, 1.72, 6);
+  anal.scale(0.22, 1.0, 1.15);
+  anal.rotateX(Math.PI + 0.18);
+  anal.translate(0, -1.65, -0.45);
+  parts.push({ geometry: anal });
+
+  // Blunt clavus (scalloped tail edge)
+  const clavus = new THREE.BoxGeometry(0.22, 1.55, 0.42);
+  clavus.translate(0, 0, -1.25);
+  parts.push({ geometry: clavus });
+
+  const merged = mergeGeometriesWithMask(parts);
+  parts.forEach((p) => p.geometry.dispose());
+  return merged;
+}
+
+/**
+ * 12: Vampire Squid (+Z mantle with ear-like fins, -Z webbed velvety cloak).
+ */
+function buildVampireSquidGeometry(): THREE.BufferGeometry {
+  const parts: Array<{ geometry: THREE.BufferGeometry }> = [];
+
+  // Rounded deep-sea mantle head
+  const mantle = new THREE.SphereGeometry(0.54, 14, 10);
+  mantle.scale(0.95, 0.9, 1.25);
+  mantle.translate(0, 0.04, 0.25);
+  parts.push({ geometry: mantle });
+
+  // Webbed umbrella cloak trailing -Z
+  const cloak = new THREE.ConeGeometry(0.92, 1.48, 10, 2, true);
+  cloak.rotateX(Math.PI * 0.5);
+  cloak.translate(0, 0.0, -0.58);
+  parts.push({ geometry: cloak });
+
+  // Signature ear-like fins
+  for (const side of [-1, 1]) {
+    const ear = new THREE.SphereGeometry(0.26, 8, 6);
+    ear.scale(1.65, 0.18, 0.65);
+    ear.translate(side * 0.64, 0.18, 0.38);
+    parts.push({ geometry: ear });
+  }
+
+  const merged = mergeGeometriesWithMask(parts);
+  parts.forEach((p) => p.geometry.dispose());
+  return merged;
+}
+
 interface MegafaunaBatch {
   mesh: THREE.InstancedMesh;
   geometry: THREE.BufferGeometry;
@@ -452,6 +575,9 @@ export class MegafaunaSystem {
   private readonly inkCooldowns: Float32Array;
   private readonly sharkIndices: Int32Array;
   private readonly whaleIndices: Int32Array;
+  private vampireSquidIndices: Int32Array = new Int32Array(0);
+  private vampireFlareAttr: THREE.InstancedBufferAttribute | null = null;
+  private vampireFlareValues: Float32Array = new Float32Array(0);
   public readonly sharkPositions: Float32Array;
   public readonly sharkCount: number;
 
@@ -460,8 +586,8 @@ export class MegafaunaSystem {
     this.sim = new CruiserSimulation();
     this.inkCooldowns = new Float32Array(this.sim.totalCount);
 
-    // Group cruiser indices by speciesIndex (0..9)
-    const speciesLists: number[][] = [[], [], [], [], [], [], [], [], [], []];
+    // Group cruiser indices by speciesIndex (0..12)
+    const speciesLists: number[][] = [[], [], [], [], [], [], [], [], [], [], [], [], []];
     for (let i = 0; i < this.sim.totalCount; i++) {
       speciesLists[this.sim.speciesIndices[i]].push(i);
     }
@@ -552,6 +678,33 @@ export class MegafaunaSystem {
     applyDumboOctopusShader(dumboMat, this.uniforms);
     if (sonarUniforms) applySonarPulse(dumboMat, sonarUniforms);
 
+    const hammerheadMat = new THREE.MeshStandardMaterial({
+      color: 0x5c6f7e,
+      roughness: 0.42,
+      metalness: 0.16,
+    });
+    applyHammerheadSwimShader(hammerheadMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(hammerheadMat, sonarUniforms);
+
+    const sunfishMat = new THREE.MeshStandardMaterial({
+      color: 0x7a8a98,
+      roughness: 0.54,
+      metalness: 0.14,
+    });
+    applySunfishSwimShader(sunfishMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(sunfishMat, sonarUniforms);
+
+    const vampireSquidMat = new THREE.MeshStandardMaterial({
+      color: 0x4b1224,
+      emissive: 0x1e050d,
+      emissiveIntensity: 0.35,
+      roughness: 0.62,
+      metalness: 0.06,
+      side: THREE.DoubleSide,
+    });
+    applyVampireSquidShader(vampireSquidMat, this.uniforms);
+    if (sonarUniforms) applySonarPulse(vampireSquidMat, sonarUniforms);
+
     const specs: Array<{
       name: string;
       speciesKey: MegafaunaSpeciesKey;
@@ -618,6 +771,24 @@ export class MegafaunaSystem {
         geometry: buildDumboOctopusGeometry(),
         material: dumboMat,
       },
+      {
+        name: 'HammerheadSharkCruisers',
+        speciesKey: 'hammerheadShark',
+        geometry: buildHammerheadGeometry(),
+        material: hammerheadMat,
+      },
+      {
+        name: 'OceanSunfishCruisers',
+        speciesKey: 'oceanSunfish',
+        geometry: buildSunfishGeometry(),
+        material: sunfishMat,
+      },
+      {
+        name: 'VampireSquidCruisers',
+        speciesKey: 'vampireSquid',
+        geometry: buildVampireSquidGeometry(),
+        material: vampireSquidMat,
+      },
     ];
 
     for (let s = 0; s < specs.length; s++) {
@@ -640,6 +811,14 @@ export class MegafaunaSystem {
       }
 
       spec.geometry.setAttribute('aCruiserPhase', new THREE.InstancedBufferAttribute(phases, 1));
+      if (spec.speciesKey === 'vampireSquid') {
+        const flares = new Float32Array(count);
+        const flareAttr = new THREE.InstancedBufferAttribute(flares, 1);
+        spec.geometry.setAttribute('aFlare', flareAttr);
+        this.vampireSquidIndices = cruiserIndices;
+        this.vampireFlareValues = flares;
+        this.vampireFlareAttr = flareAttr;
+      }
       spec.geometry.computeBoundingSphere();
 
       const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, count);
@@ -729,6 +908,31 @@ export class MegafaunaSystem {
           inkClouds.emitPuff(this.sim.positions[i3], this.sim.positions[i3 + 1], this.sim.positions[i3 + 2]);
           this.inkCooldowns[i] = 12.0;
         }
+      }
+    }
+
+    // Defensive vampire squid bioluminescent flare when diver approaches within ~8m
+    if (this.vampireFlareAttr) {
+      let anyChanged = false;
+      const vsCount = this.vampireSquidIndices.length;
+      const lerpRate = Math.min(1, dt * 4.5);
+      for (let i = 0; i < vsCount; i++) {
+        const idx = this.vampireSquidIndices[i];
+        const i3 = idx * 3;
+        const dx = this.sim.positions[i3] - cameraPos.x;
+        const dy = this.sim.positions[i3 + 1] - cameraPos.y;
+        const dz = this.sim.positions[i3 + 2] - cameraPos.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        const targetFlare = distSq < 64.0 ? 1.0 : 0.0; // 8m trigger
+        const prev = this.vampireFlareValues[i];
+        const next = prev + (targetFlare - prev) * lerpRate;
+        if (Math.abs(next - prev) > 0.002) {
+          this.vampireFlareValues[i] = next;
+          anyChanged = true;
+        }
+      }
+      if (anyChanged) {
+        this.vampireFlareAttr.needsUpdate = true;
       }
     }
 

@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 
+export type SpeciesRarity = 'Common' | 'Uncommon' | 'Rare' | 'Legendary';
+
 export interface SpeciesInfo {
   id: string;
   commonName: string;
   scientificName: string;
-  category: 'Fish' | 'Cnidaria' | 'Coral' | 'Geological' | 'Reptile' | 'Cephalopod' | 'Cartilaginous';
+  category: 'Fish' | 'Cnidaria' | 'Coral' | 'Geological' | 'Reptile' | 'Cephalopod' | 'Cartilaginous' | 'Bivalve';
+  rarity?: SpeciesRarity;
   depthRange: string;
   zone: string;
   bioluminescence: string;
@@ -306,12 +309,156 @@ export const SPECIES_CATALOG: Record<string, SpeciesInfo> = {
     commonName: 'Whale Fall Ecosystem',
     scientificName: 'Osedax & Benthic Scavengers',
     category: 'Geological',
+    rarity: 'Uncommon',
     depthRange: '130m – 230m',
     zone: 'Abyssal Basin',
     bioluminescence: 'Subtle crimson worm cluster sheen',
     summary:
       'The bleached articulated skeleton of a sunken great whale resting in the abyss, creating a decades-long oasis of deep-sea life.',
     funFact: 'A single whale fall can sustain specialized bone-eating worms and scavengers for over 50 years.',
+  },
+  hammerheadShark: {
+    id: 'hammerhead-shark',
+    commonName: 'Scalloped Hammerhead Shark',
+    scientificName: 'Sphyrna lewini',
+    category: 'Cartilaginous',
+    rarity: 'Uncommon',
+    depthRange: '18m – 62m',
+    zone: 'Open Blue & Twilight Canyon',
+    bioluminescence: 'None',
+    summary:
+      'Distinctive pelagic shark whose wide T-shaped cephalofoil head gives it 360-degree binocular vision and enhanced electroreception.',
+    funFact: 'Hammerhead sharks scan the ocean floor like metal detectors using sensors across the underside of their hammer.',
+  },
+  oceanSunfish: {
+    id: 'ocean-sunfish',
+    commonName: 'Ocean Sunfish',
+    scientificName: 'Mola mola',
+    category: 'Fish',
+    rarity: 'Uncommon',
+    depthRange: '12m – 50m',
+    zone: 'Open Blue & Kelp Margins',
+    bioluminescence: 'None',
+    summary:
+      'The heaviest known bony fish, drifting serenely with a tall compressed disc body propelled by sculling dorsal and anal fins.',
+    funFact: 'Female ocean sunfish can produce up to 300 million eggs at a time — more than any other vertebrate.',
+  },
+  vampireSquid: {
+    id: 'vampire-squid',
+    commonName: 'Vampire Squid',
+    scientificName: 'Vampyroteuthis infernalis',
+    category: 'Cephalopod',
+    rarity: 'Uncommon',
+    depthRange: '95m – 180m',
+    zone: 'Abyssal Basin & Deep Twilight',
+    bioluminescence: 'Active — defensive cyan arm-tip photophore flare',
+    summary:
+      'Ancient deep-sea cephalopod draped in a velvety crimson webbed cloak that flares bright cyan photophores when startled.',
+    funFact: 'Despite its name, the vampire squid is not a predator — it peacefully feeds on falling marine snow.',
+  },
+  morayEel: {
+    id: 'giant-moray-eel',
+    commonName: 'Giant Moray Eel',
+    scientificName: 'Gymnothorax javanicus',
+    category: 'Fish',
+    rarity: 'Common',
+    depthRange: '10m – 34m',
+    zone: 'Coral Atoll & Kelp Forest',
+    bioluminescence: 'None',
+    summary:
+      'Elongated crevice-dwelling eel that sways from rocky shelters, lunging forward in surprise if approached before retreating deep inside.',
+    funFact: 'Moray eels have a second set of pharyngeal jaws in their throat that shoot forward to pull prey down.',
+  },
+  giantClam: {
+    id: 'giant-clam',
+    commonName: 'Giant Clam',
+    scientificName: 'Tridacna gigas',
+    category: 'Bivalve',
+    rarity: 'Common',
+    depthRange: '8m – 24m',
+    zone: 'Coral Atoll',
+    bioluminescence: 'None (iridescent turquoise mantle)',
+    summary:
+      'The largest living bivalve mollusk, anchoring on sunlit reef flats with fluted shells that slowly snap shut when disturbed.',
+    funFact: 'Giant clams farm symbiotic algae inside their glowing mantle lips, harvesting energy directly from sunlight.',
+  },
+  bathysphere: {
+    id: 'sunken-bathysphere',
+    commonName: 'Sunken Research Bathysphere',
+    scientificName: 'Lost Deep-Sea Observation Pod',
+    category: 'Geological',
+    rarity: 'Uncommon',
+    depthRange: '110m – 225m',
+    zone: 'Abyssal Basin',
+    bioluminescence: 'Blinking HDR red-amber emergency beacon',
+    summary:
+      'A weathered spherical deep-sea observation pod tethered to a snapped cable, its emergency beacon still pulsing faintly in the abyss.',
+    funFact: 'The original 1930s Bathysphere was cast from thick steel with fused quartz windows to withstand crushing ocean pressure.',
+  },
+  monolith: {
+    id: 'ancient-monolith',
+    commonName: 'Submerged Ancient Monolith Ruins',
+    scientificName: 'Unidentified Megalithic Cluster',
+    category: 'Geological',
+    rarity: 'Uncommon',
+    depthRange: '16m – 78m',
+    zone: 'Kelp Forest & Twilight Canyon',
+    bioluminescence: 'Faint cyan geometric moss & sonar resonance',
+    summary:
+      'Tilted weathered stone pillars etched with faint glowing geometric carvings that resonate brightly under active sonar pings.',
+    funFact: 'Sea levels have risen over 120 meters since the last Ice Age, submerging countless ancient coastal sites.',
+  },
+  whaleShark: {
+    id: 'whale-shark',
+    commonName: 'Whale Shark',
+    scientificName: 'Rhincodon typus',
+    category: 'Cartilaginous',
+    rarity: 'Rare',
+    depthRange: '8m – 38m',
+    zone: 'Coral Atoll & Open Blue',
+    bioluminescence: 'None',
+    summary:
+      'The largest fish on Earth — a gentle 11-meter filter feeder adorned with a constellation of white spots across its broad back.',
+    funFact: 'Every whale shark has a completely unique spot pattern around its gills, used like a fingerprint by researchers.',
+  },
+  coelacanth: {
+    id: 'coelacanth',
+    commonName: 'West Indian Ocean Coelacanth',
+    scientificName: 'Latimeria chalumnae',
+    category: 'Fish',
+    rarity: 'Rare',
+    depthRange: '38m – 92m',
+    zone: 'Twilight Canyon',
+    bioluminescence: 'None (reflective dappled scales)',
+    summary:
+      'A prehistoric "living fossil" thought extinct for 66 million years, drifting calmly along steep canyon walls on fleshy lobed fins.',
+    funFact: 'Coelacanths move their paired lobed fins in an alternating pattern similar to the gait of four-legged land vertebrates.',
+  },
+  giantPhantomJellyfish: {
+    id: 'giant-phantom-jellyfish',
+    commonName: 'Giant Phantom Jellyfish',
+    scientificName: 'Stygiomedusa gigantea',
+    category: 'Cnidaria',
+    rarity: 'Rare',
+    depthRange: '88m – 195m',
+    zone: 'Abyssal Basin & Deep Twilight',
+    bioluminescence: 'Soft HDR magenta-amber oral arm edges',
+    summary:
+      'An enigmatic deep-sea giant with a pulsing dark-crimson umbrella bell and four sweeping 10-meter ribbon-like oral arms.',
+    funFact: 'Sighted barely a hundred times since its discovery in 1899, its ribbon arms act like drifting curtains to trap prey.',
+  },
+  whale52Hz: {
+    id: 'whale-52hz',
+    commonName: 'The 52-Hertz Solitary Whale',
+    scientificName: 'Balaenoptera "52 Hz"',
+    category: 'Cartilaginous',
+    rarity: 'Legendary',
+    depthRange: '35m – 150m',
+    zone: 'Open Blue & Abyssal Basin',
+    bioluminescence: 'Ethereal glowing scars & markings',
+    summary:
+      'A legendary solitary whale singing at a unique 52-hertz pitch too high for other great whales to answer, gliding serenely through the deep.',
+    funFact: 'Hydrophones first detected the mysterious 52-Hz call in 1989 and have tracked its solitary migration for decades.',
   },
 };
 

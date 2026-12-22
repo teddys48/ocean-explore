@@ -496,6 +496,74 @@ export class AudioEngine {
     };
   }
 
+  public triggerRarePresence(): void {
+    if (this.disposed || !this.ctx || !this.masterGain || this.muted || this.hidden) return;
+    if (this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const master = this.masterGain;
+    const now = ctx.currentTime;
+    const freqs = [174.6, 261.6, 392.0]; // Soft resonant F major harmonic swell
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqs[i], now);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.032 / (i + 1), now + 1.8);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 5.2);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(now);
+      osc.stop(now + 5.4);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+    }
+  }
+
+  public trigger52HzWhaleCall(distanceMeters: number): void {
+    if (this.disposed || !this.ctx || !this.masterGain || this.muted || this.hidden) return;
+    if (this.ctx.state !== 'running' || distanceMeters > 170) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastWhale52Ms < 9500) return;
+    this.lastWhale52Ms = nowMs;
+
+    const ctx = this.ctx;
+    const master = this.masterGain;
+    const now = ctx.currentTime;
+    const atten = Math.max(0.08, 1 - distanceMeters / 170);
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    // Distinct poignant higher-pitched melodic sweep inspired by the 52-Hz whale
+    osc.frequency.setValueAtTime(208, now);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 1.3);
+    osc.frequency.exponentialRampToValueAtTime(196, now + 3.4);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.085 * atten, now + 0.55);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 3.7);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    osc.start(now);
+    osc.stop(now + 3.9);
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  private lastWhale52Ms = 0;
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;

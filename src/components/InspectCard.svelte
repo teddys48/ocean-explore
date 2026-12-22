@@ -18,7 +18,14 @@
 {#if species}
   <aside class="inspect-card" aria-label="Species information">
     <div class="card-header">
-      <span class="category-badge">{species.category}</span>
+      <div class="badge-group">
+        <span class="category-badge">{species.category}</span>
+        {#if species.rarity === 'Rare'}
+          <span class="rarity-badge rarity-rare">Rare</span>
+        {:else if species.rarity === 'Legendary'}
+          <span class="rarity-badge rarity-legendary">★ Legendary</span>
+        {/if}
+      </div>
       <button class="close-btn" type="button" onclick={onClose} aria-label="Close species card">×</button>
     </div>
 
@@ -98,6 +105,33 @@
     color: #9ff3ff;
     background: rgba(20, 128, 168, 0.32);
     border: 1px solid rgba(125, 232, 255, 0.38);
+  }
+
+  .badge-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .rarity-badge {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 999px;
+  }
+
+  .rarity-rare {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.25), rgba(245, 158, 11, 0.25));
+    border: 1px solid rgba(251, 191, 36, 0.55);
+    color: #fde68a;
+  }
+
+  .rarity-legendary {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.32), rgba(168, 85, 247, 0.32));
+    border: 1px solid rgba(250, 204, 21, 0.72);
+    color: #fef08a;
   }
 
   .close-btn {

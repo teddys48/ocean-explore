@@ -6,6 +6,8 @@ import { InkCloudSystem } from '../entities/InkCloudSystem';
 import { InspectRegistry, SPECIES_CATALOG, type SpeciesInfo } from '../entities/InspectRegistry';
 import { JellyfishSystem } from '../entities/JellyfishSystem';
 import { MegafaunaSystem } from '../entities/MegafaunaSystem';
+import { RareCreaturesSystem } from '../entities/RareCreaturesSystem';
+import { RareEncounterDirector } from '../sim/rareEncounters';
 import { createSonarPulseUniforms, type SonarPulseUniforms } from '../shaders/sonar.glsl';
 import { AtmosphereSystem } from '../world/AtmosphereSystem';
 import { BioluminescenceSystem } from '../world/BioluminescenceSystem';
@@ -18,6 +20,7 @@ import {
 import { MarineSnow } from '../world/MarineSnow';
 import { PointsOfInterest } from '../world/PointsOfInterest';
 import { ReefSystem } from '../world/ReefSystem';
+import { SeabedLifeSystem } from '../world/SeabedLifeSystem';
 import { TerrainSystem } from '../world/TerrainSystem';
 import { WaterSurface } from '../world/WaterSurface';
 import { AudioEngine } from './AudioEngine';
@@ -44,7 +47,7 @@ export interface HudSnapshot {
   boostActive: boolean;
   homeBearingDeg: number;
   homeDistanceMeters: number;
-  nearestPoiPing: { name: string; bearingDeg: number; distanceMeters: number } | null;
+  nearestPoiPing: { name: string; bearingDeg: number; distanceMeters: number; isRare?: boolean } | null;
   headingDeg: number;
   flashlightOn: boolean;
   hoveredTargetName: string | null;
@@ -81,6 +84,9 @@ export class OceanEngine {
   private readonly fish: FishSystem;
   private readonly jellyfish: JellyfishSystem;
   private readonly megafauna: MegafaunaSystem;
+  private readonly rareDirector: RareEncounterDirector;
+  private readonly rareCreatures: RareCreaturesSystem;
+  private readonly seabedLife: SeabedLifeSystem;
   private readonly inkClouds: InkCloudSystem;
   private readonly bioluminescence: BioluminescenceSystem;
   private readonly vents: HydrothermalVents;
@@ -108,7 +114,7 @@ export class OceanEngine {
   private worldOriginX = 0;
   private worldOriginZ = 0;
   private poiPingTimer = 0;
-  private activePoiPing: { name: string; bearingDeg: number; distanceMeters: number } | null = null;
+  private activePoiPing: { name: string; bearingDeg: number; distanceMeters: number; isRare?: boolean } | null = null;
 
   private readonly prefs: UserPreferences;
   private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -206,11 +212,14 @@ export class OceanEngine {
     this.reef = new ReefSystem();
     this.scene.add(this.reef.group);
 
-    this.landmarks = new LandmarksSystem(0, 54);
+    this.landmarks = new LandmarksSystem(0, 54, this.sonarUniforms);
     this.scene.add(this.landmarks.group);
 
     this.pointsOfInterest = new PointsOfInterest(this.sonarUniforms);
     this.scene.add(this.pointsOfInterest.group);
+
+    this.seabedLife = new SeabedLifeSystem(this.sonarUniforms);
+    this.scene.add(this.seabedLife.group);
 
     this.fish = new FishSystem();
     this.scene.add(this.fish.group);
@@ -220,6 +229,10 @@ export class OceanEngine {
 
     this.megafauna = new MegafaunaSystem(this.sonarUniforms);
     this.scene.add(this.megafauna.group);
+
+    this.rareDirector = new RareEncounterDirector();
+    this.rareCreatures = new RareCreaturesSystem(this.sonarUniforms);
+    this.scene.add(this.rareCreatures.group);
 
     this.inkClouds = new InkCloudSystem();
     this.scene.add(this.inkClouds.points);
@@ -266,6 +279,11 @@ export class OceanEngine {
       this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
     }
     for (const target of this.pointsOfInterest.getInspectableTargets()) {
+      this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
+    }
+    this.inspectRegistry.register(this.seabedLife.morayMesh, SPECIES_CATALOG.morayEel);
+    this.inspectRegistry.register(this.seabedLife.clamMesh, SPECIES_CATALOG.giantClam);
+    for (const target of this.rareCreatures.getInspectableTargets()) {
       this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
     }
 
@@ -389,18 +407,33 @@ export class OceanEngine {
     if (this.audio.triggerSonar()) {
       const worldX = this.camera.position.x + this.worldOriginX;
       const worldZ = this.camera.position.z + this.worldOriginZ;
-      getNearestLandmark(worldX, worldZ, this.poiInfo);
-      const dx = this.poiInfo.worldX - worldX;
-      const dz = this.poiInfo.worldZ - worldZ;
-      const dist = Math.sqrt(dx * dx + dz * dz);
-      // Bearing: 0 = North (-Z), 90 = East (+X)
-      let deg = THREE.MathUtils.radToDeg(Math.atan2(dx, -dz));
-      if (deg < 0) deg += 360;
-      this.activePoiPing = {
-        name: this.poiInfo.name,
-        bearingDeg: deg,
-        distanceMeters: Math.round(dist),
-      };
+      const rState = this.rareDirector.state;
+      if (rState.active && rState.speciesId && rState.distance <= 160) {
+        const rdx = rState.localX - this.camera.position.x;
+        const rdz = rState.localZ - this.camera.position.z;
+        let rDeg = THREE.MathUtils.radToDeg(Math.atan2(rdx, -rdz));
+        if (rDeg < 0) rDeg += 360;
+        this.activePoiPing = {
+          name: 'Rare Signal',
+          bearingDeg: rDeg,
+          distanceMeters: Math.round(rState.distance),
+          isRare: true,
+        };
+      } else {
+        getNearestLandmark(worldX, worldZ, this.poiInfo);
+        const dx = this.poiInfo.worldX - worldX;
+        const dz = this.poiInfo.worldZ - worldZ;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        // Bearing: 0 = North (-Z), 90 = East (+X)
+        let deg = THREE.MathUtils.radToDeg(Math.atan2(dx, -dz));
+        if (deg < 0) deg += 360;
+        this.activePoiPing = {
+          name: this.poiInfo.name,
+          bearingDeg: deg,
+          distanceMeters: Math.round(dist),
+          isRare: false,
+        };
+      }
       this.poiPingTimer = POI_PING_DURATION_SEC;
 
       // Trigger synchronized 3D cyan sonar pulse
@@ -619,11 +652,13 @@ export class OceanEngine {
       this.reef.shiftOrigin(dx, dz);
       this.landmarks.shiftOrigin(dx, dz);
       this.pointsOfInterest.shiftOrigin(dx, dz);
+      this.seabedLife.shiftOrigin(dx, dz);
       this.inkClouds.shiftOrigin(dx, dz);
       this.vents.shiftOrigin(dx, dz);
       this.fish.shiftOrigin(dx, dz);
       this.jellyfish.shiftOrigin(dx, dz);
       this.megafauna.shiftOrigin(dx, dz);
+      this.rareDirector.shiftOrigin(dx, dz);
       this.sonarUniforms.uSonarOrigin.value.x -= dx;
       this.sonarUniforms.uSonarOrigin.value.z -= dz;
     }
@@ -729,6 +764,34 @@ export class OceanEngine {
 
     this.renderFrame();
 
+    this.seabedLife.update(
+      dt,
+      this.elapsedTime,
+      this.camera.position,
+      this.worldOriginX,
+      this.worldOriginZ,
+    );
+    this.rareDirector.update(
+      dt,
+      this.camera.position.x,
+      this.camera.position.y,
+      this.camera.position.z,
+      this.camForward.x,
+      this.camForward.z,
+      this.worldOriginX,
+      this.worldOriginZ,
+      this.biomeSample.biomeId,
+    );
+    const rState = this.rareDirector.state;
+    this.rareCreatures.update(this.elapsedTime, rState);
+    if (rState.active && !rState.presencePlayed && rState.distance <= 95) {
+      rState.presencePlayed = true;
+      this.audio.triggerRarePresence();
+    }
+    if (rState.active && rState.speciesId === 'whale52Hz' && rState.distance <= 170) {
+      this.audio.trigger52HzWhaleCall(rState.distance);
+    }
+
     this.fpsAccumTime += dt;
     this.fpsFrameCount += 1;
     if (this.fpsAccumTime >= 0.4) {
@@ -768,9 +831,11 @@ export class OceanEngine {
     this.waterSurface.dispose();
     this.vents.dispose();
     this.inkClouds.dispose();
+    this.rareCreatures.dispose();
     this.megafauna.dispose();
     this.jellyfish.dispose();
     this.fish.dispose();
+    this.seabedLife.dispose();
     this.reef.dispose();
     this.pointsOfInterest.dispose();
     this.landmarks.dispose();

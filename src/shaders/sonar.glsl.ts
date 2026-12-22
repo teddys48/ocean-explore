@@ -22,10 +22,12 @@ export function createSonarPulseUniforms(): SonarPulseUniforms {
 export function applySonarPulse(
   material: THREE.MeshStandardMaterial | THREE.MeshLambertMaterial,
   uniforms: SonarPulseUniforms,
+  isRare = false,
 ): void {
   const prevOnBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey?.bind(material);
-  const tag = 'sonar-pulse-v1';
+  const tag = isRare ? 'sonar-pulse-rare-v1' : 'sonar-pulse-v1';
+  const colorVec = isRare ? 'vec3(2.15, 1.55, 0.22)' : 'vec3(0.08, 1.35, 1.95)';
 
   material.customProgramCacheKey = () => {
     const base = prevCacheKey ? prevCacheKey() : '';
@@ -75,7 +77,7 @@ export function applySonarPulse(
         float trail = smoothstep(uSonarRadius - 18.0, uSonarRadius, sDist) * step(sDist, uSonarRadius + 0.5);
         float contour = smoothstep(0.82, 0.98, abs(sin(vSonarWorldPos.y * 0.95)));
         float pulseGlow = (wavefront * 1.45 + trail * contour * 0.35) * uSonarStrength;
-        totalEmissiveRadiance += vec3(0.08, 1.35, 1.95) * pulseGlow;
+        totalEmissiveRadiance += ${colorVec} * pulseGlow;
       }`,
     );
   };

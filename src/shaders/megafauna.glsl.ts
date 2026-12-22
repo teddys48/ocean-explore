@@ -522,3 +522,153 @@ export function applyDumboOctopusShader(
 
   material.needsUpdate = true;
 }
+
+/**
+ * Scalloped Hammerhead Shark S-curve GPU swim shader.
+ * Keeps the T-shaped cephalofoil head steady while sweeping the tail side-to-side.
+ */
+export function applyHammerheadSwimShader(
+  material: THREE.MeshStandardMaterial,
+  uniforms: MegafaunaUniforms,
+): void {
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey?.bind(material);
+  const tag = 'hammerhead-swim-v1';
+
+  material.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|${tag}` : tag;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
+    shader.uniforms.uTime = uniforms.uTime;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uTime;
+      attribute float aCruiserPhase;`,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      float hTail = clamp((1.35 - transformed.z) / 3.8, 0.0, 1.0);
+      float hMask = mix(0.02, 1.0, hTail * hTail);
+      float hWave = sin(uTime * 2.85 + aCruiserPhase + transformed.z * 1.15);
+      transformed.x += hWave * 0.48 * hMask;`,
+    );
+  };
+
+  material.needsUpdate = true;
+}
+
+/**
+ * Ocean Sunfish (Mola mola) tall dorsal/anal fin sculling vertex shader.
+ */
+export function applySunfishSwimShader(
+  material: THREE.MeshStandardMaterial,
+  uniforms: MegafaunaUniforms,
+): void {
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey?.bind(material);
+  const tag = 'sunfish-swim-v1';
+
+  material.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|${tag}` : tag;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
+    shader.uniforms.uTime = uniforms.uTime;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uTime;
+      attribute float aCruiserPhase;`,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      float finMask = smoothstep(0.65, 2.0, abs(transformed.y));
+      float scull = sin(uTime * 1.65 + aCruiserPhase + transformed.z * 0.9);
+      transformed.x += scull * 0.42 * finMask;
+      // Gentle body roll
+      transformed.x += sin(uTime * 0.75 + aCruiserPhase) * 0.06 * transformed.y;`,
+    );
+  };
+
+  material.needsUpdate = true;
+}
+
+/**
+ * Vampire Squid ear-fin flap + undulating cloak + defensive HDR cyan photophore flare.
+ */
+export function applyVampireSquidShader(
+  material: THREE.MeshStandardMaterial,
+  uniforms: MegafaunaUniforms,
+): void {
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey?.bind(material);
+  const tag = 'vampire-squid-v1';
+
+  material.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|${tag}` : tag;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) prevOnBeforeCompile(shader, renderer);
+    shader.uniforms.uTime = uniforms.uTime;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uTime;
+      attribute float aCruiserPhase;
+      attribute float aFlare;
+      varying float vVsFlare;
+      varying float vVsPhase;
+      varying vec3 vVsLocal;`,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      vVsFlare = aFlare;
+      vVsPhase = aCruiserPhase;
+      vVsLocal = transformed;
+      // Ear-like fins flap gently
+      float earMask = smoothstep(0.45, 1.05, abs(transformed.x)) * smoothstep(0.05, 0.55, transformed.z);
+      transformed.y += sin(uTime * 2.5 + aCruiserPhase) * 0.22 * earMask;
+      // Webbed cloak breathing undulation
+      float cloakMask = clamp((0.1 - transformed.z) / 1.4, 0.0, 1.0);
+      float breathe = 1.0 + sin(uTime * 1.6 + aCruiserPhase + transformed.z * 2.0) * 0.14 * cloakMask;
+      transformed.xy *= mix(1.0, breathe, cloakMask);`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uTime;
+      varying float vVsFlare;
+      varying float vVsPhase;
+      varying vec3 vVsLocal;`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      float tipMask = smoothstep(-0.35, -1.15, vVsLocal.z);
+      float basePulse = 0.28 + 0.18 * sin(uTime * 3.0 + vVsPhase);
+      float flareGlow = basePulse + vVsFlare * 2.6;
+      totalEmissiveRadiance += vec3(0.18, 1.45, 2.25) * tipMask * flareGlow;`,
+    );
+  };
+
+  material.needsUpdate = true;
+}
