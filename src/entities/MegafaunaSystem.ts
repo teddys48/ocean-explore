@@ -995,8 +995,19 @@ export class MegafaunaSystem {
       }
     }
 
+    const heroCullDistSq = 140 * 140;
+    const pos = this.sim.positions;
     for (let i = 0; i < this.heroEntries.length; i++) {
-      this.heroEntries[i].handle.mixer.update(dt);
+      const entry = this.heroEntries[i];
+      const i3 = entry.cruiserIndex * 3;
+      const dx = pos[i3] - cameraPos.x;
+      const dy = pos[i3 + 1] - cameraPos.y;
+      const dz = pos[i3 + 2] - cameraPos.z;
+      const isVisible = dx * dx + dy * dy + dz * dz <= heroCullDistSq;
+      entry.handle.group.visible = isVisible;
+      if (isVisible) {
+        entry.handle.mixer.update(dt);
+      }
     }
 
     this.syncMatrices();

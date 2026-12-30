@@ -355,7 +355,7 @@ export function applyWhaleSwimShader(
 ): void {
   const prevOnBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey?.bind(material);
-  const tag = 'whale-swim-v1';
+  const tag = 'whale-swim-v3';
 
   material.customProgramCacheKey = () => {
     const base = prevCacheKey ? prevCacheKey() : '';
@@ -376,12 +376,14 @@ export function applyWhaleSwimShader(
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
-      float whaleTail = clamp((1.5 - transformed.z) / 10.5, 0.0, 1.0);
-      float whaleWave = sin(uTime * 0.92 + aCruiserPhase + transformed.z * 0.28);
-      transformed.y += whaleWave * 1.15 * whaleTail * whaleTail;
-      // Subtle pectoral fin glide
-      float pecMask = smoothstep(1.2, 4.5, abs(transformed.x));
-      transformed.y += sin(uTime * 0.92 + aCruiserPhase - 0.8) * 0.35 * pecMask;`,
+      // Gentle vertical body/tail swim wave (keeps torso clean without shearing)
+      float whaleTail = clamp((0.5 - transformed.z) / 8.75, 0.0, 1.0);
+      float whaleWave = sin(uTime * 0.92 + aCruiserPhase + transformed.z * 0.24);
+      transformed.y += whaleWave * 0.78 * whaleTail * whaleTail;
+      // Subtle pectoral fin-tip glide only on outer tips (never bends the main torso)
+      float pecTip = smoothstep(1.65, 2.65, abs(transformed.x));
+      float pecZone = smoothstep(-2.0, 0.5, transformed.z) * (1.0 - smoothstep(2.5, 4.5, transformed.z));
+      transformed.y += sin(uTime * 0.92 + aCruiserPhase - 0.75) * 0.22 * pecTip * pecZone;`,
     );
   };
 
