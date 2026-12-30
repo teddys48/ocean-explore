@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applySonarPulse, type SonarPulseUniforms } from '../shaders/sonar.glsl';
 import type { ActiveRareState, RareSpeciesId } from '../sim/rareEncounters';
+import type { AnimatedHeroHandle, AssetLoader } from '../engine/AssetLoader';
 
 const _lookTarget = new THREE.Vector3();
 
@@ -126,12 +127,13 @@ function buildWhale52HzGeometry(): THREE.BufferGeometry {
 
 export class RareCreaturesSystem {
   public readonly group = new THREE.Group();
-  private readonly meshes = new Map<RareSpeciesId, THREE.Mesh>();
+  private readonly objects = new Map<RareSpeciesId, THREE.Object3D>();
+  private readonly heroHandles = new Map<RareSpeciesId, AnimatedHeroHandle>();
   private readonly materials: THREE.Material[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly uTime = { value: 0 };
 
-  constructor(sonarUniforms?: SonarPulseUniforms) {
+  constructor(sonarUniforms?: SonarPulseUniforms, assetLoader?: AssetLoader) {
     this.group.name = 'RareCreaturesSystem';
 
     // 1. Whale Shark (starry spotted pattern)
@@ -281,48 +283,91 @@ export class RareCreaturesSystem {
     w52Mesh.visible = false;
     w52Mesh.frustumCulled = false;
 
-    this.meshes.set('whaleShark', wsMesh);
-    this.meshes.set('coelacanth', coMesh);
-    this.meshes.set('giantPhantomJellyfish', pjMesh);
-    this.meshes.set('whale52Hz', w52Mesh);
+    const tryRegisterOverride = (
+      id: RareSpeciesId,
+      fallbackMesh: THREE.Mesh,
+      fallbackGeo: THREE.BufferGeometry,
+      fallbackMat: THREE.MeshStandardMaterial,
+    ): void => {
+      const hero = assetLoader?.createAnimatedHero(id, sonarUniforms, true) ?? null;
+      if (hero) {
+        fallbackGeo.dispose();
+        fallbackMat.dispose();
+        hero.group.visible = false;
+        this.heroHandles.set(id, hero);
+        this.objects.set(id, hero.group);
+        this.group.add(hero.group);
+        return;
+      }
 
-    this.geometries.push(wsGeo, coGeo, pjGeo, w52Geo);
-    this.materials.push(wsMat, coMat, pjMat, w52Mat);
-    this.group.add(wsMesh, coMesh, pjMesh, w52Mesh);
+      const instanced = assetLoader?.getInstancedAsset(id) ?? null;
+      if (instanced) {
+        fallbackGeo.dispose();
+        fallbackMat.dispose();
+        const mat = instanced.material.clone();
+        if (sonarUniforms) applySonarPulse(mat, sonarUniforms, true);
+        const mesh = new THREE.Mesh(instanced.geometry, mat);
+        mesh.name = `${fallbackMesh.name}GLB`;
+        mesh.visible = false;
+        mesh.frustumCulled = false;
+        this.materials.push(mat);
+        this.objects.set(id, mesh);
+        this.group.add(mesh);
+        return;
+      }
+
+      this.objects.set(id, fallbackMesh);
+      this.geometries.push(fallbackGeo);
+      this.materials.push(fallbackMat);
+      this.group.add(fallbackMesh);
+    };
+
+    tryRegisterOverride('whaleShark', wsMesh, wsGeo, wsMat);
+    tryRegisterOverride('coelacanth', coMesh, coGeo, coMat);
+    tryRegisterOverride('giantPhantomJellyfish', pjMesh, pjGeo, pjMat);
+    tryRegisterOverride('whale52Hz', w52Mesh, w52Geo, w52Mat);
   }
 
   public getInspectableTargets(): Array<{ object: THREE.Object3D; speciesKey: RareSpeciesId }> {
     const out: Array<{ object: THREE.Object3D; speciesKey: RareSpeciesId }> = [];
-    for (const [speciesKey, mesh] of this.meshes.entries()) {
-      out.push({ object: mesh, speciesKey });
+    for (const [speciesKey, obj] of this.objects.entries()) {
+      out.push({ object: obj, speciesKey });
     }
     return out;
   }
 
-  public update(elapsedTime: number, state: ActiveRareState): void {
+  public update(elapsedTime: number, state: ActiveRareState, dt = 0): void {
     this.uTime.value = elapsedTime;
-    for (const [id, mesh] of this.meshes.entries()) {
+    for (const [id, obj] of this.objects.entries()) {
       if (state.active && state.speciesId === id) {
-        mesh.visible = true;
-        mesh.position.set(state.localX, state.localY, state.localZ);
+        obj.visible = true;
+        obj.position.set(state.localX, state.localY, state.localZ);
         if (id !== 'giantPhantomJellyfish') {
           _lookTarget.set(
             state.localX + state.dirX,
             state.localY + state.dirY,
             state.localZ + state.dirZ,
           );
-          mesh.lookAt(_lookTarget);
+          obj.lookAt(_lookTarget);
+        }
+        const hero = this.heroHandles.get(id);
+        if (hero && dt > 0) {
+          hero.mixer.update(dt);
         }
       } else {
-        mesh.visible = false;
+        obj.visible = false;
       }
     }
   }
 
   public dispose(): void {
+    for (const hero of this.heroHandles.values()) {
+      hero.dispose();
+    }
+    this.heroHandles.clear();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
-    this.meshes.clear();
+    this.objects.clear();
     this.group.clear();
   }
 }

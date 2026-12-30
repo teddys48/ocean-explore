@@ -18,6 +18,7 @@ import {
   type MegafaunaUniforms,
 } from '../shaders/megafauna.glsl';
 import { applySonarPulse, type SonarPulseUniforms } from '../shaders/sonar.glsl';
+import type { AnimatedHeroHandle, AssetLoader } from '../engine/AssetLoader';
 import type { InkCloudSystem } from './InkCloudSystem';
 
 const _mat4 = new THREE.Matrix4();
@@ -562,6 +563,13 @@ interface MegafaunaBatch {
   material: THREE.Material;
   cruiserIndices: Int32Array;
   speciesKey: MegafaunaSpeciesKey;
+  ownsGeometry: boolean;
+}
+
+interface MegafaunaHeroEntry {
+  cruiserIndex: number;
+  speciesKey: MegafaunaSpeciesKey;
+  handle: AnimatedHeroHandle;
 }
 
 export class MegafaunaSystem {
@@ -572,6 +580,7 @@ export class MegafaunaSystem {
     uAnglerLightDim: { value: 1.0 },
   };
   private readonly batches: MegafaunaBatch[] = [];
+  private readonly heroEntries: MegafaunaHeroEntry[] = [];
   private readonly inkCooldowns: Float32Array;
   private readonly sharkIndices: Int32Array;
   private readonly whaleIndices: Int32Array;
@@ -581,7 +590,7 @@ export class MegafaunaSystem {
   public readonly sharkPositions: Float32Array;
   public readonly sharkCount: number;
 
-  constructor(sonarUniforms?: SonarPulseUniforms) {
+  constructor(sonarUniforms?: SonarPulseUniforms, assetLoader?: AssetLoader) {
     this.group.name = 'MegafaunaSystem';
     this.sim = new CruiserSimulation();
     this.inkCooldowns = new Float32Array(this.sim.totalCount);
@@ -794,13 +803,62 @@ export class MegafaunaSystem {
     for (let s = 0; s < specs.length; s++) {
       const indices = speciesLists[s];
       const count = indices.length;
+      const spec = specs[s];
       if (count === 0) {
-        specs[s].geometry.dispose();
-        specs[s].material.dispose();
+        spec.geometry.dispose();
+        spec.material.dispose();
         continue;
       }
 
-      const spec = specs[s];
+      // Path 2: Skinned animated hero clones for low-count megafauna when enabled in manifest
+      if (assetLoader && count <= 4) {
+        let createdAnyHero = false;
+        for (let i = 0; i < count; i++) {
+          const hero = assetLoader.createAnimatedHero(spec.speciesKey, sonarUniforms, false);
+          if (!hero) break;
+          createdAnyHero = true;
+          this.heroEntries.push({
+            cruiserIndex: indices[i],
+            speciesKey: spec.speciesKey,
+            handle: hero,
+          });
+          this.group.add(hero.group);
+        }
+        if (createdAnyHero) {
+          spec.geometry.dispose();
+          spec.material.dispose();
+          continue;
+        }
+      }
+
+      // Path 1: Instanced .glb override (merged single draw call) or procedural fallback
+      const instancedOverride = assetLoader?.getInstancedAsset(spec.speciesKey) ?? null;
+      const geometry = instancedOverride ? instancedOverride.geometry : spec.geometry;
+      let material: THREE.Material = spec.material;
+      const ownsGeometry = instancedOverride === null;
+
+      if (instancedOverride) {
+        spec.geometry.dispose();
+        if (spec.speciesKey !== 'giantSiphonophore') {
+          const clonedMat = instancedOverride.material.clone();
+          if (spec.speciesKey === 'giantMantaRay') applyMantaSwimShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'greenSeaTurtle') applyTurtleSwimShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'greyReefShark') applySharkSwimShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'fireflySquid') applySquidBiolumShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'humpbackAnglerfish') applyAnglerfishShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'humpbackWhale') applyWhaleSwimShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'giantOarfish') applyOarfishSwimShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'giantSquid') applyGiantSquidShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'dumboOctopus') applyDumboOctopusShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'hammerheadShark') applyHammerheadSwimShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'oceanSunfish') applySunfishSwimShader(clonedMat, this.uniforms);
+          else if (spec.speciesKey === 'vampireSquid') applyVampireSquidShader(clonedMat, this.uniforms);
+          if (sonarUniforms) applySonarPulse(clonedMat, sonarUniforms);
+          spec.material.dispose();
+          material = clonedMat;
+        }
+      }
+
       const phases = new Float32Array(count);
       const cruiserIndices = new Int32Array(count);
 
@@ -810,27 +868,28 @@ export class MegafaunaSystem {
         phases[i] = this.sim.phases[cIdx];
       }
 
-      spec.geometry.setAttribute('aCruiserPhase', new THREE.InstancedBufferAttribute(phases, 1));
+      geometry.setAttribute('aCruiserPhase', new THREE.InstancedBufferAttribute(phases, 1));
       if (spec.speciesKey === 'vampireSquid') {
         const flares = new Float32Array(count);
         const flareAttr = new THREE.InstancedBufferAttribute(flares, 1);
-        spec.geometry.setAttribute('aFlare', flareAttr);
+        geometry.setAttribute('aFlare', flareAttr);
         this.vampireSquidIndices = cruiserIndices;
         this.vampireFlareValues = flares;
         this.vampireFlareAttr = flareAttr;
       }
-      spec.geometry.computeBoundingSphere();
+      geometry.computeBoundingSphere();
 
-      const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, count);
+      const mesh = new THREE.InstancedMesh(geometry, material, count);
       mesh.name = spec.name;
       applyInfiniteBounds(mesh);
 
       this.batches.push({
         mesh,
-        geometry: spec.geometry,
-        material: spec.material,
+        geometry,
+        material,
         cruiserIndices,
         speciesKey: spec.speciesKey,
+        ownsGeometry,
       });
       this.group.add(mesh);
     }
@@ -936,6 +995,10 @@ export class MegafaunaSystem {
       }
     }
 
+    for (let i = 0; i < this.heroEntries.length; i++) {
+      this.heroEntries[i].handle.mixer.update(dt);
+    }
+
     this.syncMatrices();
   }
 
@@ -998,6 +1061,39 @@ export class MegafaunaSystem {
 
       mesh.instanceMatrix.needsUpdate = true;
     }
+
+    // Sync skinned hero clones from cruiser sim (zero allocations)
+    for (let i = 0; i < this.heroEntries.length; i++) {
+      const entry = this.heroEntries[i];
+      const idx = entry.cruiserIndex;
+      const i3 = idx * 3;
+
+      _pos.set(pos[i3], pos[i3 + 1], pos[i3 + 2]);
+      _dir.set(dir[i3], dir[i3 + 1], dir[i3 + 2]);
+      const lenSq = _dir.lengthSq();
+      if (lenSq > 0.0001) {
+        _dir.multiplyScalar(1 / Math.sqrt(lenSq));
+      } else {
+        _dir.copy(_forward);
+      }
+
+      if (Math.abs(_dir.y) > 0.96) {
+        _right.set(1, 0, 0).cross(_dir).normalize();
+      } else {
+        _right.crossVectors(_up, _dir).normalize();
+      }
+      _correctedUp.crossVectors(_dir, _right);
+      _basis.makeBasis(_right, _correctedUp, _dir);
+      _quat.setFromRotationMatrix(_basis);
+
+      _bankQuat.setFromAxisAngle(_forward, bank[idx]);
+      _quat.multiply(_bankQuat);
+
+      entry.handle.group.position.copy(_pos);
+      entry.handle.group.quaternion.copy(_quat);
+      const s = scales[idx];
+      entry.handle.group.scale.set(s, s, s);
+    }
   }
 
   public getInspectableTargets(): Array<{ object: THREE.Object3D; speciesKey: MegafaunaSpeciesKey }> {
@@ -1005,13 +1101,21 @@ export class MegafaunaSystem {
     for (let i = 0; i < this.batches.length; i++) {
       out.push({ object: this.batches[i].mesh, speciesKey: this.batches[i].speciesKey });
     }
+    for (let i = 0; i < this.heroEntries.length; i++) {
+      out.push({ object: this.heroEntries[i].handle.group, speciesKey: this.heroEntries[i].speciesKey });
+    }
     return out;
   }
 
   public dispose(): void {
+    for (let i = 0; i < this.heroEntries.length; i++) {
+      this.heroEntries[i].handle.dispose();
+    }
+    this.heroEntries.length = 0;
+
     for (let i = 0; i < this.batches.length; i++) {
       const batch = this.batches[i];
-      batch.geometry.dispose();
+      if (batch.ownsGeometry) batch.geometry.dispose();
       batch.material.dispose();
       batch.mesh.dispose();
     }

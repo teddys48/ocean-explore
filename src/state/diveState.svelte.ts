@@ -36,6 +36,9 @@ export interface PoiPingState {
 export const diveState = $state({
   ready: false,
   diveStarted: false,
+  assetsLoaded: 0,
+  assetsTotal: 0,
+  loadingLabel: '',
   depthMeters: 0,
   displayDepthMeters: 0,
   zoneName: 'Sunlight Zone',
@@ -90,6 +93,9 @@ export function resetDiscoveries(): void {
 export function updateDiveState(snapshot: HudSnapshot): void {
   diveState.ready = snapshot.ready;
   diveState.diveStarted = snapshot.diveStarted;
+  diveState.assetsLoaded = snapshot.assetsLoaded;
+  diveState.assetsTotal = snapshot.assetsTotal;
+  diveState.loadingLabel = snapshot.loadingLabel;
   diveState.depthMeters = snapshot.depthMeters;
   diveState.displayDepthMeters = snapshot.displayDepthMeters;
   diveState.zoneName = snapshot.zoneName;

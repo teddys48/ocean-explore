@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getTerrainHeight } from '../sim/terrainMath';
 import { applySonarPulse, type SonarPulseUniforms } from '../shaders/sonar.glsl';
+import type { AssetLoader } from '../engine/AssetLoader';
 
 /**
  * Merges an array of BufferGeometries with vertex colors into a single non-indexed BufferGeometry.
@@ -53,11 +54,11 @@ function mergeColoredParts(
  */
 export class PointsOfInterest {
   public readonly group = new THREE.Group();
-  private readonly whaleFallMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-  private readonly geometry: THREE.BufferGeometry;
-  private readonly material: THREE.MeshStandardMaterial;
+  private readonly whaleFallObject: THREE.Object3D;
+  private readonly geometry: THREE.BufferGeometry | null;
+  private readonly material: THREE.MeshStandardMaterial | null;
 
-  constructor(sonarUniforms: SonarPulseUniforms) {
+  constructor(sonarUniforms: SonarPulseUniforms, assetLoader?: AssetLoader) {
     this.group.name = 'PointsOfInterest';
 
     // Find a deterministic deep basin spot (Y < -130)
@@ -76,19 +77,35 @@ export class PointsOfInterest {
       }
     }
 
-    this.geometry = this.buildWhaleFallGeometry();
-    this.material = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.82,
-      metalness: 0.05,
-    });
-    applySonarPulse(this.material, sonarUniforms);
+    const overrideGroup = assetLoader?.createLandmarkGroup('whale_fall', {
+      sonarUniforms,
+      isShallow: false,
+    }) ?? null;
 
-    this.whaleFallMesh = new THREE.Mesh(this.geometry, this.material);
-    this.whaleFallMesh.name = 'WhaleFallEcosystem';
-    this.whaleFallMesh.position.set(wx, wy + 0.35, wz);
-    this.whaleFallMesh.rotation.y = 0.42;
-    this.group.add(this.whaleFallMesh);
+    if (overrideGroup) {
+      this.geometry = null;
+      this.material = null;
+      overrideGroup.name = 'WhaleFallEcosystemGLB';
+      overrideGroup.position.set(wx, wy, wz);
+      overrideGroup.rotation.y = 0.42;
+      this.whaleFallObject = overrideGroup;
+      this.group.add(overrideGroup);
+    } else {
+      this.geometry = this.buildWhaleFallGeometry();
+      this.material = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.82,
+        metalness: 0.05,
+      });
+      applySonarPulse(this.material, sonarUniforms);
+
+      const mesh = new THREE.Mesh(this.geometry, this.material);
+      mesh.name = 'WhaleFallEcosystem';
+      mesh.position.set(wx, wy + 0.35, wz);
+      mesh.rotation.y = 0.42;
+      this.whaleFallObject = mesh;
+      this.group.add(mesh);
+    }
   }
 
   private buildWhaleFallGeometry(): THREE.BufferGeometry {
@@ -162,17 +179,17 @@ export class PointsOfInterest {
   }
 
   public shiftOrigin(dx: number, dz: number): void {
-    this.whaleFallMesh.position.x -= dx;
-    this.whaleFallMesh.position.z -= dz;
+    this.whaleFallObject.position.x -= dx;
+    this.whaleFallObject.position.z -= dz;
   }
 
   public getInspectableTargets(): Array<{ object: THREE.Object3D; speciesKey: 'whaleFall' }> {
-    return [{ object: this.whaleFallMesh, speciesKey: 'whaleFall' }];
+    return [{ object: this.whaleFallObject, speciesKey: 'whaleFall' }];
   }
 
   public dispose(): void {
-    this.geometry.dispose();
-    this.material.dispose();
+    if (this.geometry) this.geometry.dispose();
+    if (this.material) this.material.dispose();
     this.group.clear();
   }
 }

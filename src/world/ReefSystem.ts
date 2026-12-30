@@ -3,7 +3,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { getTerrainHeight, getTerrainSlope } from '../sim/terrainMath';
 import { applyUnderwaterCaustics } from '../shaders/caustics.glsl';
 import { applyUnderwaterSway } from '../shaders/sway.glsl';
+import { applySonarPulse, type SonarPulseUniforms } from '../shaders/sonar.glsl';
 import { applyInfiniteBounds } from '../entities/InspectRegistry';
+import type { AssetLoader } from '../engine/AssetLoader';
 
 const SPAWN_X = 0;
 const SPAWN_Z = 54;
@@ -232,21 +234,41 @@ export class ReefSystem {
   private centerChunkX = Number.NaN;
   private centerChunkZ = Number.NaN;
 
-  constructor() {
+  constructor(assetLoader?: AssetLoader, sonarUniforms?: SonarPulseUniforms) {
     this.group = new THREE.Group();
     this.group.name = 'CoralReefBiome';
 
+    const resolveAsset = (
+      id: string,
+      buildFallbackGeo: () => THREE.BufferGeometry,
+      fallbackMat: THREE.MeshStandardMaterial,
+    ): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } => {
+      const override = assetLoader?.getInstancedAsset(id) ?? null;
+      if (override) {
+        const mat = override.material.clone();
+        this.materials.push(mat);
+        fallbackMat.dispose();
+        return { geo: override.geometry, mat };
+      }
+      const geo = buildFallbackGeo();
+      this.geometries.push(geo);
+      this.materials.push(fallbackMat);
+      return { geo, mat: fallbackMat };
+    };
+
     // 1. Reef Boulders / Limestone Outcrops
-    const boulderGeo = buildBoulderGeometry();
-    const boulderMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.94,
-      metalness: 0.04,
-      flatShading: true,
-    });
+    const { geo: boulderGeo, mat: boulderMat } = resolveAsset(
+      'boulder',
+      buildBoulderGeometry,
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.94,
+        metalness: 0.04,
+        flatShading: true,
+      }),
+    );
     applyUnderwaterCaustics(boulderMat, this.sharedUniforms, { intensity: 0.3, scale: 1.0 });
-    this.geometries.push(boulderGeo);
-    this.materials.push(boulderMat);
+    if (sonarUniforms) applySonarPulse(boulderMat, sonarUniforms);
 
     this.boulderMesh = new THREE.InstancedMesh(boulderGeo, boulderMat, BOULDER_COUNT);
     this.boulderMesh.name = 'ReefBoulders';
@@ -255,15 +277,23 @@ export class ReefSystem {
     this.group.add(this.boulderMesh);
 
     // 2. Hard Corals (Table, Brain, Staghorn)
-    const makeHardCoralMesh = (name: string, geo: THREE.BufferGeometry, capacity: number): THREE.InstancedMesh => {
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.78,
-        metalness: 0.05,
-      });
+    const makeHardCoralMesh = (
+      assetId: string,
+      name: string,
+      buildGeo: () => THREE.BufferGeometry,
+      capacity: number,
+    ): THREE.InstancedMesh => {
+      const { geo, mat } = resolveAsset(
+        assetId,
+        buildGeo,
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: 0.78,
+          metalness: 0.05,
+        }),
+      );
       applyUnderwaterCaustics(mat, this.sharedUniforms, { intensity: 0.34, scale: 1.05 });
-      this.geometries.push(geo);
-      this.materials.push(mat);
+      if (sonarUniforms) applySonarPulse(mat, sonarUniforms);
       const mesh = new THREE.InstancedMesh(geo, mat, capacity);
       mesh.name = name;
       applyInfiniteBounds(mesh);
@@ -272,26 +302,28 @@ export class ReefSystem {
       return mesh;
     };
 
-    this.tableMesh = makeHardCoralMesh('TableCorals', buildTableCoralGeometry(), TABLE_CORAL_COUNT);
-    this.brainMesh = makeHardCoralMesh('BrainCorals', buildBrainCoralGeometry(), BRAIN_CORAL_COUNT);
-    this.staghornMesh = makeHardCoralMesh('StaghornCorals', buildStaghornCoralGeometry(), STAGHORN_CORAL_COUNT);
+    this.tableMesh = makeHardCoralMesh('tableCoral', 'TableCorals', buildTableCoralGeometry, TABLE_CORAL_COUNT);
+    this.brainMesh = makeHardCoralMesh('brainCoral', 'BrainCorals', buildBrainCoralGeometry, BRAIN_CORAL_COUNT);
+    this.staghornMesh = makeHardCoralMesh('staghornCoral', 'StaghornCorals', buildStaghornCoralGeometry, STAGHORN_CORAL_COUNT);
 
     // 3. Soft Corals / Sea Fans (sway + caustics)
-    const seaFanGeo = buildSeaFanGeometry();
-    const seaFanMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.74,
-      metalness: 0.04,
-      side: THREE.DoubleSide,
-    });
+    const { geo: seaFanGeo, mat: seaFanMat } = resolveAsset(
+      'seaFan',
+      buildSeaFanGeometry,
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.74,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
+      }),
+    );
     applyUnderwaterSway(seaFanMat, this.sharedUniforms, {
       amplitude: 0.18,
       frequency: 1.35,
       maxHeight: 1.7,
     });
     applyUnderwaterCaustics(seaFanMat, this.sharedUniforms, { intensity: 0.28, scale: 1.0 });
-    this.geometries.push(seaFanGeo);
-    this.materials.push(seaFanMat);
+    if (sonarUniforms) applySonarPulse(seaFanMat, sonarUniforms);
 
     this.seaFanMesh = new THREE.InstancedMesh(seaFanGeo, seaFanMat, SEA_FAN_COUNT);
     this.seaFanMesh.name = 'SeaFans';
@@ -300,20 +332,22 @@ export class ReefSystem {
     this.group.add(this.seaFanMesh);
 
     // 4. Seagrass / Kelp Tufts (sway, DoubleSide, sandy flats)
-    const grassGeo = buildSeagrassTuftGeometry();
-    const grassMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.85,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    });
+    const { geo: grassGeo, mat: grassMat } = resolveAsset(
+      'seagrass',
+      buildSeagrassTuftGeometry,
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.85,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+      }),
+    );
     applyUnderwaterSway(grassMat, this.sharedUniforms, {
       amplitude: 0.24,
       frequency: 1.55,
       maxHeight: 1.6,
     });
-    this.geometries.push(grassGeo);
-    this.materials.push(grassMat);
+    if (sonarUniforms) applySonarPulse(grassMat, sonarUniforms);
 
     this.grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, SEAGRASS_COUNT);
     this.grassMesh.name = 'SeagrassTufts';
@@ -322,21 +356,26 @@ export class ReefSystem {
     this.group.add(this.grassMesh);
 
     // 5. Tall Giant Kelp Stalks (10–18m towering stalks)
-    const kelpGeo = new THREE.CylinderGeometry(0.08, 0.14, 14.0, 5, 10);
-    kelpGeo.translate(0, 7.0, 0);
-    const kelpMat = new THREE.MeshStandardMaterial({
-      color: '#3f7d4e',
-      roughness: 0.72,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    });
+    const { geo: kelpGeo, mat: kelpMat } = resolveAsset(
+      'giantKelp',
+      () => {
+        const g = new THREE.CylinderGeometry(0.08, 0.14, 14.0, 5, 10);
+        g.translate(0, 7.0, 0);
+        return g;
+      },
+      new THREE.MeshStandardMaterial({
+        color: '#3f7d4e',
+        roughness: 0.72,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+      }),
+    );
     applyUnderwaterSway(kelpMat, this.sharedUniforms, {
       maxHeight: 14.0,
       amplitude: 0.95,
       frequency: 0.45,
     });
-    this.geometries.push(kelpGeo);
-    this.materials.push(kelpMat);
+    if (sonarUniforms) applySonarPulse(kelpMat, sonarUniforms);
 
     this.kelpMesh = new THREE.InstancedMesh(kelpGeo, kelpMat, KELP_COUNT);
     this.kelpMesh.name = 'GiantKelpForest';

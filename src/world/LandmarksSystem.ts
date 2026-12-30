@@ -3,6 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { createBiomeSample, getTerrainHeight, sampleBiomeAt } from '../sim/terrainMath';
 import { applyInfiniteBounds } from '../entities/InspectRegistry';
 import { applySonarPulse, type SonarPulseUniforms } from '../shaders/sonar.glsl';
+import { applyUnderwaterCaustics } from '../shaders/caustics.glsl';
+import type { AssetLoader } from '../engine/AssetLoader';
 
 export const MACRO_CELL_SIZE = 320;
 const ACTIVE_RADIUS_CELLS = 1; // 3x3 macro-cells around diver
@@ -237,10 +239,12 @@ export class LandmarksSystem {
   private readonly archGeo: THREE.BufferGeometry;
   private readonly archMat: THREE.MeshStandardMaterial;
   private readonly archMesh: THREE.InstancedMesh;
+  private readonly archPool: THREE.Group[] = [];
 
   private readonly shipGeo: THREE.BufferGeometry;
   private readonly shipMat: THREE.MeshStandardMaterial;
   private readonly shipMesh: THREE.InstancedMesh;
+  private readonly shipPool: THREE.Group[] = [];
 
   private readonly brineGeo: THREE.BufferGeometry;
   private readonly brineMat: THREE.ShaderMaterial;
@@ -249,10 +253,12 @@ export class LandmarksSystem {
   private readonly bathyGeo: THREE.BufferGeometry;
   private readonly bathyMat: THREE.MeshStandardMaterial;
   private readonly bathyMesh: THREE.InstancedMesh;
+  private readonly bathyPool: THREE.Group[] = [];
 
   private readonly monoGeo: THREE.BufferGeometry;
   private readonly monoMat: THREE.MeshStandardMaterial;
   private readonly monoMesh: THREE.InstancedMesh;
+  private readonly monoPool: THREE.Group[] = [];
 
   private readonly brineUniforms = {
     uTime: { value: 0 },
@@ -273,9 +279,36 @@ export class LandmarksSystem {
     distSq: 0,
   };
 
-  constructor(initialWorldX = 0, initialWorldZ = 0, sonarUniforms?: SonarPulseUniforms) {
+  constructor(
+    initialWorldX = 0,
+    initialWorldZ = 0,
+    sonarUniforms?: SonarPulseUniforms,
+    assetLoader?: AssetLoader,
+  ) {
     this.group = new THREE.Group();
     this.group.name = 'MacroGridLandmarks';
+
+    const buildPool = (id: string, isShallow: boolean): THREE.Group[] => {
+      if (!assetLoader || !assetLoader.hasAsset(id)) return [];
+      const pool: THREE.Group[] = [];
+      for (let i = 0; i < MAX_CELLS; i++) {
+        const g = assetLoader.createLandmarkGroup(id, {
+          sonarUniforms,
+          causticsUniforms: this.brineUniforms,
+          isShallow,
+        });
+        if (!g) break;
+        g.visible = false;
+        this.group.add(g);
+        pool.push(g);
+      }
+      return pool;
+    };
+
+    this.archPool = buildPool('sea_arch', true);
+    this.shipPool = buildPool('shipwreck', true);
+    this.bathyPool = buildPool('bathysphere', false);
+    this.monoPool = buildPool('monolith', false);
 
     this.archGeo = buildSeaArchGeometry();
     this.archMat = new THREE.MeshStandardMaterial({
@@ -284,12 +317,14 @@ export class LandmarksSystem {
       metalness: 0.04,
       flatShading: true,
     });
+    if (sonarUniforms) applySonarPulse(this.archMat, sonarUniforms);
+    applyUnderwaterCaustics(this.archMat, this.brineUniforms, { intensity: 0.28, scale: 1.0 });
     this.archMesh = new THREE.InstancedMesh(this.archGeo, this.archMat, MAX_CELLS);
     this.archMesh.name = 'NaturalSeaArches';
     this.archGeo.computeBoundingSphere();
     this.archGeo.computeBoundingBox();
     applyInfiniteBounds(this.archMesh);
-    this.group.add(this.archMesh);
+    if (this.archPool.length === 0) this.group.add(this.archMesh);
 
     this.shipGeo = buildShipwreckGeometry();
     this.shipMat = new THREE.MeshStandardMaterial({
@@ -297,12 +332,14 @@ export class LandmarksSystem {
       roughness: 0.86,
       metalness: 0.25,
     });
+    if (sonarUniforms) applySonarPulse(this.shipMat, sonarUniforms);
+    applyUnderwaterCaustics(this.shipMat, this.brineUniforms, { intensity: 0.24, scale: 1.0 });
     this.shipMesh = new THREE.InstancedMesh(this.shipGeo, this.shipMat, MAX_CELLS);
     this.shipMesh.name = 'SunkenShipwrecks';
     this.shipGeo.computeBoundingSphere();
     this.shipGeo.computeBoundingBox();
     applyInfiniteBounds(this.shipMesh);
-    this.group.add(this.shipMesh);
+    if (this.shipPool.length === 0) this.group.add(this.shipMesh);
 
     this.brineGeo = buildBrinePoolGeometry();
     this.brineMat = new THREE.ShaderMaterial({
@@ -380,7 +417,7 @@ export class LandmarksSystem {
     this.bathyGeo.computeBoundingSphere();
     this.bathyGeo.computeBoundingBox();
     applyInfiniteBounds(this.bathyMesh);
-    this.group.add(this.bathyMesh);
+    if (this.bathyPool.length === 0) this.group.add(this.bathyMesh);
 
     this.monoGeo = buildMonolithGeometry();
     this.monoMat = new THREE.MeshStandardMaterial({
@@ -422,19 +459,36 @@ export class LandmarksSystem {
     this.monoGeo.computeBoundingSphere();
     this.monoGeo.computeBoundingBox();
     applyInfiniteBounds(this.monoMesh);
-    this.group.add(this.monoMesh);
+    if (this.monoPool.length === 0) this.group.add(this.monoMesh);
 
     this.rebuildAround(initialWorldX, initialWorldZ, 0, 0);
   }
 
   public getInspectableTargets(): Array<{ object: THREE.Object3D; speciesKey: string }> {
-    return [
-      { object: this.archMesh, speciesKey: 'seaArch' },
-      { object: this.shipMesh, speciesKey: 'shipwreck' },
+    const out: Array<{ object: THREE.Object3D; speciesKey: string }> = [
       { object: this.brineMesh, speciesKey: 'brinePool' },
-      { object: this.bathyMesh, speciesKey: 'bathysphere' },
-      { object: this.monoMesh, speciesKey: 'monolith' },
     ];
+    if (this.archPool.length > 0) {
+      for (const g of this.archPool) out.push({ object: g, speciesKey: 'seaArch' });
+    } else {
+      out.push({ object: this.archMesh, speciesKey: 'seaArch' });
+    }
+    if (this.shipPool.length > 0) {
+      for (const g of this.shipPool) out.push({ object: g, speciesKey: 'shipwreck' });
+    } else {
+      out.push({ object: this.shipMesh, speciesKey: 'shipwreck' });
+    }
+    if (this.bathyPool.length > 0) {
+      for (const g of this.bathyPool) out.push({ object: g, speciesKey: 'bathysphere' });
+    } else {
+      out.push({ object: this.bathyMesh, speciesKey: 'bathysphere' });
+    }
+    if (this.monoPool.length > 0) {
+      for (const g of this.monoPool) out.push({ object: g, speciesKey: 'monolith' });
+    } else {
+      out.push({ object: this.monoMesh, speciesKey: 'monolith' });
+    }
+    return out;
   }
 
   private rebuildAround(
@@ -467,39 +521,72 @@ export class LandmarksSystem {
         this.dummy.scale.set(1, 1, 1);
 
         if (this.info.kind === 'sea_arch' && archCount < MAX_CELLS) {
-          this.dummy.updateMatrix();
-          this.archMesh.setMatrixAt(archCount++, this.dummy.matrix);
+          if (this.archPool.length > 0) {
+            const g = this.archPool[archCount++];
+            g.visible = true;
+            g.position.set(lx, groundY, lz);
+            g.rotation.set(0, yaw, 0);
+          } else {
+            this.dummy.updateMatrix();
+            this.archMesh.setMatrixAt(archCount++, this.dummy.matrix);
+          }
         } else if (this.info.kind === 'shipwreck' && shipCount < MAX_CELLS) {
-          this.dummy.rotation.set(0.06, yaw, -0.14);
-          this.dummy.position.y = groundY - 0.5;
-          this.dummy.updateMatrix();
-          this.shipMesh.setMatrixAt(shipCount++, this.dummy.matrix);
+          if (this.shipPool.length > 0) {
+            const g = this.shipPool[shipCount++];
+            g.visible = true;
+            g.position.set(lx, groundY - 0.5, lz);
+            g.rotation.set(0.06, yaw, -0.14);
+          } else {
+            this.dummy.rotation.set(0.06, yaw, -0.14);
+            this.dummy.position.y = groundY - 0.5;
+            this.dummy.updateMatrix();
+            this.shipMesh.setMatrixAt(shipCount++, this.dummy.matrix);
+          }
         } else if (this.info.kind === 'brine_pool' && brineCount < MAX_CELLS) {
           this.dummy.position.y = groundY + 0.45;
           this.dummy.updateMatrix();
           this.brineMesh.setMatrixAt(brineCount++, this.dummy.matrix);
         } else if (this.info.kind === 'bathysphere' && bathyCount < MAX_CELLS) {
-          this.dummy.rotation.set(0.14, yaw, -0.18);
-          this.dummy.position.y = groundY - 0.3;
-          this.dummy.updateMatrix();
-          this.bathyMesh.setMatrixAt(bathyCount++, this.dummy.matrix);
+          if (this.bathyPool.length > 0) {
+            const g = this.bathyPool[bathyCount++];
+            g.visible = true;
+            g.position.set(lx, groundY - 0.3, lz);
+            g.rotation.set(0.14, yaw, -0.18);
+          } else {
+            this.dummy.rotation.set(0.14, yaw, -0.18);
+            this.dummy.position.y = groundY - 0.3;
+            this.dummy.updateMatrix();
+            this.bathyMesh.setMatrixAt(bathyCount++, this.dummy.matrix);
+          }
         } else if (this.info.kind === 'monolith' && monoCount < MAX_CELLS) {
-          this.dummy.position.y = groundY - 0.4;
-          this.dummy.updateMatrix();
-          this.monoMesh.setMatrixAt(monoCount++, this.dummy.matrix);
+          if (this.monoPool.length > 0) {
+            const g = this.monoPool[monoCount++];
+            g.visible = true;
+            g.position.set(lx, groundY - 0.4, lz);
+            g.rotation.set(0, yaw, 0);
+          } else {
+            this.dummy.position.y = groundY - 0.4;
+            this.dummy.updateMatrix();
+            this.monoMesh.setMatrixAt(monoCount++, this.dummy.matrix);
+          }
         }
       }
     }
 
-    this.archMesh.count = archCount;
+    for (let i = archCount; i < this.archPool.length; i++) this.archPool[i].visible = false;
+    for (let i = shipCount; i < this.shipPool.length; i++) this.shipPool[i].visible = false;
+    for (let i = bathyCount; i < this.bathyPool.length; i++) this.bathyPool[i].visible = false;
+    for (let i = monoCount; i < this.monoPool.length; i++) this.monoPool[i].visible = false;
+
+    this.archMesh.count = this.archPool.length > 0 ? 0 : archCount;
     this.archMesh.instanceMatrix.needsUpdate = true;
-    this.shipMesh.count = shipCount;
+    this.shipMesh.count = this.shipPool.length > 0 ? 0 : shipCount;
     this.shipMesh.instanceMatrix.needsUpdate = true;
     this.brineMesh.count = brineCount;
     this.brineMesh.instanceMatrix.needsUpdate = true;
-    this.bathyMesh.count = bathyCount;
+    this.bathyMesh.count = this.bathyPool.length > 0 ? 0 : bathyCount;
     this.bathyMesh.instanceMatrix.needsUpdate = true;
-    this.monoMesh.count = monoCount;
+    this.monoMesh.count = this.monoPool.length > 0 ? 0 : monoCount;
     this.monoMesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -514,6 +601,10 @@ export class LandmarksSystem {
     this.bathyMesh.position.z -= dz;
     this.monoMesh.position.x -= dx;
     this.monoMesh.position.z -= dz;
+    for (const g of this.archPool) { g.position.x -= dx; g.position.z -= dz; }
+    for (const g of this.shipPool) { g.position.x -= dx; g.position.z -= dz; }
+    for (const g of this.bathyPool) { g.position.x -= dx; g.position.z -= dz; }
+    for (const g of this.monoPool) { g.position.x -= dx; g.position.z -= dz; }
   }
 
   public update(
@@ -553,6 +644,10 @@ export class LandmarksSystem {
     this.monoGeo.dispose();
     this.monoMat.dispose();
     this.monoMesh.dispose();
+    this.archPool.length = 0;
+    this.shipPool.length = 0;
+    this.bathyPool.length = 0;
+    this.monoPool.length = 0;
     this.group.clear();
   }
 }

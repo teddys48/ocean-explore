@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getTerrainHeight } from '../sim/terrainMath';
 import { applyInfiniteBounds } from '../entities/InspectRegistry';
+import { applySonarPulse, type SonarPulseUniforms } from '../shaders/sonar.glsl';
+import type { AssetLoader } from '../engine/AssetLoader';
 
 const VENT_TARGET_COUNT = 5;
 const PARTICLES_PER_VENT = 68;
@@ -102,6 +104,7 @@ export class HydrothermalVents {
   private readonly plumePoints: THREE.Points;
 
   private readonly chimneyGeometry: THREE.BufferGeometry;
+  private readonly chimneyUsesExternalGeo: boolean;
   private readonly glowGeometry: THREE.BufferGeometry;
   private readonly plumeGeometry: THREE.BufferGeometry;
   private readonly chimneyMaterial: THREE.MeshStandardMaterial;
@@ -110,7 +113,7 @@ export class HydrothermalVents {
 
   private readonly uTime = { value: 0 };
 
-  constructor() {
+  constructor(assetLoader?: AssetLoader, sonarUniforms?: SonarPulseUniforms) {
     this.group.name = 'HydrothermalVents';
 
     const rng = createRng(773311);
@@ -161,14 +164,19 @@ export class HydrothermalVents {
     }
 
     const count = placements.length;
-    this.chimneyGeometry = buildChimneyGeometry();
+    const ventOverride = assetLoader?.getInstancedAsset('hydrothermal_vent') ?? null;
+    this.chimneyUsesExternalGeo = ventOverride !== null;
+    this.chimneyGeometry = ventOverride ? ventOverride.geometry : buildChimneyGeometry();
     this.glowGeometry = buildGlowAndTubeWormsGeometry();
 
-    this.chimneyMaterial = new THREE.MeshStandardMaterial({
-      color: 0x2a262c,
-      roughness: 0.92,
-      metalness: 0.14,
-    });
+    this.chimneyMaterial = ventOverride
+      ? ventOverride.material.clone()
+      : new THREE.MeshStandardMaterial({
+          color: 0x2a262c,
+          roughness: 0.92,
+          metalness: 0.14,
+        });
+    if (sonarUniforms) applySonarPulse(this.chimneyMaterial, sonarUniforms);
 
     this.glowMaterial = new THREE.MeshStandardMaterial({
       color: 0xff9b4a,
@@ -309,7 +317,7 @@ export class HydrothermalVents {
   }
 
   public dispose(): void {
-    this.chimneyGeometry.dispose();
+    if (!this.chimneyUsesExternalGeo) this.chimneyGeometry.dispose();
     this.glowGeometry.dispose();
     this.plumeGeometry.dispose();
     this.chimneyMaterial.dispose();

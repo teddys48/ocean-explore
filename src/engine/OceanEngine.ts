@@ -23,6 +23,7 @@ import { ReefSystem } from '../world/ReefSystem';
 import { SeabedLifeSystem } from '../world/SeabedLifeSystem';
 import { TerrainSystem } from '../world/TerrainSystem';
 import { WaterSurface } from '../world/WaterSurface';
+import { AssetLoader } from './AssetLoader';
 import { AudioEngine } from './AudioEngine';
 import { CameraController } from './CameraController';
 import { PostProcessing } from './PostProcessing';
@@ -37,6 +38,9 @@ import {
 export interface HudSnapshot {
   ready: boolean;
   diveStarted: boolean;
+  assetsLoaded: number;
+  assetsTotal: number;
+  loadingLabel: string;
   depthMeters: number;
   displayDepthMeters: number;
   zoneName: string;
@@ -74,22 +78,23 @@ export class OceanEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly canvas: HTMLCanvasElement;
   private readonly timer: THREE.Timer;
+  private readonly assetLoader: AssetLoader;
   private readonly postProcessing: PostProcessing;
   private readonly audio: AudioEngine;
 
   private readonly terrain: TerrainSystem;
-  private readonly reef: ReefSystem;
-  private readonly landmarks: LandmarksSystem;
-  private readonly pointsOfInterest: PointsOfInterest;
-  private readonly fish: FishSystem;
-  private readonly jellyfish: JellyfishSystem;
-  private readonly megafauna: MegafaunaSystem;
+  private reef!: ReefSystem;
+  private landmarks!: LandmarksSystem;
+  private pointsOfInterest!: PointsOfInterest;
+  private fish!: FishSystem;
+  private jellyfish!: JellyfishSystem;
+  private megafauna!: MegafaunaSystem;
   private readonly rareDirector: RareEncounterDirector;
-  private readonly rareCreatures: RareCreaturesSystem;
-  private readonly seabedLife: SeabedLifeSystem;
+  private rareCreatures!: RareCreaturesSystem;
+  private seabedLife!: SeabedLifeSystem;
   private readonly inkClouds: InkCloudSystem;
   private readonly bioluminescence: BioluminescenceSystem;
-  private readonly vents: HydrothermalVents;
+  private vents!: HydrothermalVents;
   private readonly waterSurface: WaterSurface;
   private readonly atmosphere: AtmosphereSystem;
   private readonly marineSnow: MarineSnow;
@@ -98,6 +103,10 @@ export class OceanEngine {
   private readonly sonarUniforms: SonarPulseUniforms;
   private sonarWaveActive = false;
   private sonarWaveAge = 0;
+  private systemsInitialized = false;
+  private assetsLoaded = 0;
+  private assetsTotal = 0;
+  private loadingLabel = '';
 
   private readonly biomeSample = createBiomeSample();
   private readonly camForward = new THREE.Vector3(0, 0, -1);
@@ -158,6 +167,9 @@ export class OceanEngine {
     this.hudSnapshot = {
       ready: false,
       diveStarted: false,
+      assetsLoaded: 0,
+      assetsTotal: 0,
+      loadingLabel: '',
       depthMeters: 0,
       displayDepthMeters: 0,
       zoneName: 'Sunlight Zone',
@@ -205,40 +217,15 @@ export class OceanEngine {
     this.audio.setVolume(this.prefs.audioVolume);
 
     this.sonarUniforms = createSonarPulseUniforms();
+    this.assetLoader = new AssetLoader(this.renderer.capabilities.getMaxAnisotropy());
 
     this.terrain = new TerrainSystem(0, 54, this.sonarUniforms);
     this.scene.add(this.terrain.group);
 
-    this.reef = new ReefSystem();
-    this.scene.add(this.reef.group);
-
-    this.landmarks = new LandmarksSystem(0, 54, this.sonarUniforms);
-    this.scene.add(this.landmarks.group);
-
-    this.pointsOfInterest = new PointsOfInterest(this.sonarUniforms);
-    this.scene.add(this.pointsOfInterest.group);
-
-    this.seabedLife = new SeabedLifeSystem(this.sonarUniforms);
-    this.scene.add(this.seabedLife.group);
-
-    this.fish = new FishSystem();
-    this.scene.add(this.fish.group);
-
-    this.jellyfish = new JellyfishSystem();
-    this.scene.add(this.jellyfish.group);
-
-    this.megafauna = new MegafaunaSystem(this.sonarUniforms);
-    this.scene.add(this.megafauna.group);
-
     this.rareDirector = new RareEncounterDirector();
-    this.rareCreatures = new RareCreaturesSystem(this.sonarUniforms);
-    this.scene.add(this.rareCreatures.group);
 
     this.inkClouds = new InkCloudSystem();
     this.scene.add(this.inkClouds.points);
-
-    this.vents = new HydrothermalVents();
-    this.scene.add(this.vents.group);
 
     this.waterSurface = new WaterSurface();
     this.scene.add(this.waterSurface.group);
@@ -258,8 +245,74 @@ export class OceanEngine {
     this.bioluminescence = new BioluminescenceSystem(this.camera.position);
     this.scene.add(this.bioluminescence.points);
 
-    // Register inspectable species targets
     this.inspectRegistry = new InspectRegistry();
+
+    this.postProcessing = new PostProcessing(
+      this.renderer,
+      this.scene,
+      this.camera,
+      width,
+      height,
+      { bloomThreshold: 0.98, bloomStrength: 0.62, bloomRadius: 0.45 },
+    );
+
+    this.handleResizeBound = this.handleResize.bind(this);
+    this.handleKeyDownBound = this.handleKeyDown.bind(this);
+    this.handlePointerDownBound = this.handlePointerDown.bind(this);
+    this.handlePointerMoveBound = this.handlePointerMove.bind(this);
+    this.handlePointerUpBound = this.handlePointerUp.bind(this);
+    this.handleVisibilityChangeBound = this.handleVisibilityChange.bind(this);
+    this.animateBound = this.animate.bind(this);
+
+    window.addEventListener('resize', this.handleResizeBound);
+    window.addEventListener('keydown', this.handleKeyDownBound);
+    canvas.addEventListener('pointerdown', this.handlePointerDownBound);
+    window.addEventListener('pointermove', this.handlePointerMoveBound);
+    canvas.addEventListener('pointerup', this.handlePointerUpBound);
+    document.addEventListener('visibilitychange', this.handleVisibilityChangeBound);
+
+    void this.bootstrapAsync();
+  }
+
+  private async bootstrapAsync(): Promise<void> {
+    await this.assetLoader.preloadManifest((loaded, total, currentId) => {
+      if (this.disposed) return;
+      this.assetsLoaded = loaded;
+      this.assetsTotal = total;
+      this.loadingLabel = currentId;
+      const depthMeters = Math.max(0, -this.camera.position.y);
+      this.pushHudSnapshot(depthMeters);
+    });
+
+    if (this.disposed) return;
+
+    this.reef = new ReefSystem(this.assetLoader, this.sonarUniforms);
+    this.scene.add(this.reef.group);
+
+    this.landmarks = new LandmarksSystem(0, 54, this.sonarUniforms, this.assetLoader);
+    this.scene.add(this.landmarks.group);
+
+    this.pointsOfInterest = new PointsOfInterest(this.sonarUniforms, this.assetLoader);
+    this.scene.add(this.pointsOfInterest.group);
+
+    this.seabedLife = new SeabedLifeSystem(this.sonarUniforms, this.assetLoader);
+    this.scene.add(this.seabedLife.group);
+
+    this.fish = new FishSystem(this.assetLoader);
+    this.scene.add(this.fish.group);
+
+    this.jellyfish = new JellyfishSystem(this.assetLoader);
+    this.scene.add(this.jellyfish.group);
+
+    this.megafauna = new MegafaunaSystem(this.sonarUniforms, this.assetLoader);
+    this.scene.add(this.megafauna.group);
+
+    this.rareCreatures = new RareCreaturesSystem(this.sonarUniforms, this.assetLoader);
+    this.scene.add(this.rareCreatures.group);
+
+    this.vents = new HydrothermalVents(this.assetLoader, this.sonarUniforms);
+    this.scene.add(this.vents.group);
+
     for (const target of this.reef.getInspectableTargets()) {
       this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
     }
@@ -287,14 +340,7 @@ export class OceanEngine {
       this.inspectRegistry.register(target.object, SPECIES_CATALOG[target.speciesKey]);
     }
 
-    this.postProcessing = new PostProcessing(
-      this.renderer,
-      this.scene,
-      this.camera,
-      width,
-      height,
-      { bloomThreshold: 0.98, bloomStrength: 0.62, bloomRadius: 0.45 },
-    );
+    this.systemsInitialized = true;
 
     // Apply persisted quality preset immediately before first render
     this.applyQualityPreset(this.prefs.qualityPreset, false);
@@ -307,21 +353,6 @@ export class OceanEngine {
     this.renderFrame();
     this.ready = true;
     this.pushHudSnapshot(initialDepth);
-
-    this.handleResizeBound = this.handleResize.bind(this);
-    this.handleKeyDownBound = this.handleKeyDown.bind(this);
-    this.handlePointerDownBound = this.handlePointerDown.bind(this);
-    this.handlePointerMoveBound = this.handlePointerMove.bind(this);
-    this.handlePointerUpBound = this.handlePointerUp.bind(this);
-    this.handleVisibilityChangeBound = this.handleVisibilityChange.bind(this);
-    this.animateBound = this.animate.bind(this);
-
-    window.addEventListener('resize', this.handleResizeBound);
-    window.addEventListener('keydown', this.handleKeyDownBound);
-    canvas.addEventListener('pointerdown', this.handlePointerDownBound);
-    window.addEventListener('pointermove', this.handlePointerMoveBound);
-    canvas.addEventListener('pointerup', this.handlePointerUpBound);
-    document.addEventListener('visibilitychange', this.handleVisibilityChangeBound);
 
     this.rafId = requestAnimationFrame(this.animateBound);
   }
@@ -355,12 +386,14 @@ export class OceanEngine {
     this.renderer.setSize(width, height, false);
     this.postProcessing.setSize(width, height, pixelRatio);
 
-    this.reef.setDensityScale(config.reefDensity);
+    if (this.systemsInitialized) {
+      this.reef.setDensityScale(config.reefDensity);
+      this.fish.setDensityScale(config.fishDensity);
+      this.jellyfish.setDensityScale(config.jellyfishDensity);
+      this.megafauna.setDensityScale(config.megafaunaDensity);
+    }
     this.marineSnow.setDensityScale(config.particleDensity);
     this.bioluminescence.setDensityScale(config.particleDensity);
-    this.fish.setDensityScale(config.fishDensity);
-    this.jellyfish.setDensityScale(config.jellyfishDensity);
-    this.megafauna.setDensityScale(config.megafaunaDensity);
     this.waterSurface.setGodRaysEnabled(config.godRaysEnabled);
 
     if (persist) {
@@ -600,6 +633,9 @@ export class OceanEngine {
 
     this.hudSnapshot.ready = this.ready;
     this.hudSnapshot.diveStarted = this.diveStarted;
+    this.hudSnapshot.assetsLoaded = this.assetsLoaded;
+    this.hudSnapshot.assetsTotal = this.assetsTotal;
+    this.hudSnapshot.loadingLabel = this.loadingLabel;
     this.hudSnapshot.depthMeters = depthMeters;
     this.hudSnapshot.displayDepthMeters = mapYToDisplayDepth(this.camera.position.y);
     this.hudSnapshot.zoneName = this.atmosphere.zoneName;
@@ -783,7 +819,7 @@ export class OceanEngine {
       this.biomeSample.biomeId,
     );
     const rState = this.rareDirector.state;
-    this.rareCreatures.update(this.elapsedTime, rState);
+    this.rareCreatures.update(this.elapsedTime, rState, dt);
     if (rState.active && !rState.presencePlayed && rState.distance <= 95) {
       rState.presencePlayed = true;
       this.audio.triggerRarePresence();
@@ -829,16 +865,19 @@ export class OceanEngine {
     this.bioluminescence.dispose();
     this.marineSnow.dispose();
     this.waterSurface.dispose();
-    this.vents.dispose();
     this.inkClouds.dispose();
-    this.rareCreatures.dispose();
-    this.megafauna.dispose();
-    this.jellyfish.dispose();
-    this.fish.dispose();
-    this.seabedLife.dispose();
-    this.reef.dispose();
-    this.pointsOfInterest.dispose();
-    this.landmarks.dispose();
+    if (this.systemsInitialized) {
+      this.vents.dispose();
+      this.rareCreatures.dispose();
+      this.megafauna.dispose();
+      this.jellyfish.dispose();
+      this.fish.dispose();
+      this.seabedLife.dispose();
+      this.reef.dispose();
+      this.pointsOfInterest.dispose();
+      this.landmarks.dispose();
+    }
+    this.assetLoader.dispose();
     this.terrain.dispose();
     this.atmosphere.dispose();
     this.postProcessing.dispose();

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BoidsSimulation } from '../sim/boids';
 import { applyFishSwimShader, type FishSwimUniforms } from '../shaders/fishSwim.glsl';
 import { applyInfiniteBounds } from './InspectRegistry';
+import type { AssetLoader } from '../engine/AssetLoader';
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -261,6 +262,7 @@ interface SpeciesBatch {
   geometry: THREE.BufferGeometry;
   material: THREE.MeshStandardMaterial;
   boidIndices: Int32Array;
+  ownsGeometry: boolean;
 }
 
 export class FishSystem {
@@ -269,7 +271,7 @@ export class FishSystem {
   private readonly uniforms: FishSwimUniforms = { uTime: { value: 0 } };
   private readonly batches: SpeciesBatch[] = [];
 
-  constructor() {
+  constructor(assetLoader?: AssetLoader) {
     this.group.name = 'FishSystem';
     this.sim = new BoidsSimulation();
 
@@ -283,9 +285,10 @@ export class FishSystem {
 
     const specs = [
       {
+        assetId: 'reefAnthias',
         name: 'ReefAnthiasSchool',
-        geometry: buildAnthiasGeometry(),
-        material: new THREE.MeshStandardMaterial({
+        buildGeometry: buildAnthiasGeometry,
+        fallbackMaterial: new THREE.MeshStandardMaterial({
           color: 0xffffff,
           roughness: 0.42,
           metalness: 0.1,
@@ -294,9 +297,10 @@ export class FishSystem {
         swimOptions: { frequency: 9.2, amplitude: 0.21, waveLength: 4.5, headPivot: 0.12 },
       },
       {
+        assetId: 'reefFusilier',
         name: 'ReefFusilierSchool',
-        geometry: buildFusilierGeometry(),
-        material: new THREE.MeshStandardMaterial({
+        buildGeometry: buildFusilierGeometry,
+        fallbackMaterial: new THREE.MeshStandardMaterial({
           color: 0xffffff,
           roughness: 0.36,
           metalness: 0.18,
@@ -305,9 +309,10 @@ export class FishSystem {
         swimOptions: { frequency: 8.2, amplitude: 0.19, waveLength: 4.0, headPivot: 0.14 },
       },
       {
+        assetId: 'twilightLanternfish',
         name: 'TwilightLanternfishSchool',
-        geometry: buildLanternfishGeometry(),
-        material: new THREE.MeshStandardMaterial({
+        buildGeometry: buildLanternfishGeometry,
+        fallbackMaterial: new THREE.MeshStandardMaterial({
           color: 0x4b6a88,
           emissive: 0x22d0ff,
           emissiveIntensity: 1.55,
@@ -318,9 +323,10 @@ export class FishSystem {
         swimOptions: { frequency: 6.4, amplitude: 0.17, waveLength: 3.8, headPivot: 0.13 },
       },
       {
+        assetId: 'ocellarisClownfish',
         name: 'ClownfishSchool',
-        geometry: buildClownfishGeometry(),
-        material: new THREE.MeshStandardMaterial({
+        buildGeometry: buildClownfishGeometry,
+        fallbackMaterial: new THREE.MeshStandardMaterial({
           color: 0xffffff,
           vertexColors: true,
           roughness: 0.38,
@@ -330,9 +336,10 @@ export class FishSystem {
         swimOptions: { frequency: 9.8, amplitude: 0.22, waveLength: 4.8, headPivot: 0.14 },
       },
       {
+        assetId: 'threadfinButterflyfish',
         name: 'ButterflyfishSchool',
-        geometry: buildButterflyfishGeometry(),
-        material: new THREE.MeshStandardMaterial({
+        buildGeometry: buildButterflyfishGeometry,
+        fallbackMaterial: new THREE.MeshStandardMaterial({
           color: 0xffffff,
           vertexColors: true,
           roughness: 0.34,
@@ -346,19 +353,24 @@ export class FishSystem {
     for (let s = 0; s < specs.length; s++) {
       const indices = speciesLists[s];
       const count = indices.length;
+      const spec = specs[s];
       if (count === 0) {
-        specs[s].geometry.dispose();
-        specs[s].material.dispose();
+        spec.fallbackMaterial.dispose();
         continue;
       }
 
-      const spec = specs[s];
-      applyFishSwimShader(spec.material, this.uniforms, spec.swimOptions);
+      const override = assetLoader?.getInstancedAsset(spec.assetId) ?? null;
+      const geometry = override ? override.geometry : spec.buildGeometry();
+      const material = override ? override.material.clone() : spec.fallbackMaterial;
+      if (override) {
+        spec.fallbackMaterial.dispose();
+      }
+      applyFishSwimShader(material, this.uniforms, spec.swimOptions);
 
       const swimParams = new Float32Array(count * 2);
       const boidIndices = new Int32Array(count);
 
-      const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, count);
+      const mesh = new THREE.InstancedMesh(geometry, material, count);
       mesh.name = spec.name;
       applyInfiniteBounds(mesh);
 
@@ -373,16 +385,17 @@ export class FishSystem {
         mesh.setColorAt(i, _color);
       }
 
-      spec.geometry.setAttribute('aSwimParams', new THREE.InstancedBufferAttribute(swimParams, 2));
+      geometry.setAttribute('aSwimParams', new THREE.InstancedBufferAttribute(swimParams, 2));
       if (mesh.instanceColor) {
         mesh.instanceColor.needsUpdate = true;
       }
 
       this.batches.push({
         mesh,
-        geometry: spec.geometry,
-        material: spec.material,
+        geometry,
+        material,
         boidIndices,
+        ownsGeometry: override === null,
       });
       this.group.add(mesh);
     }
@@ -503,7 +516,7 @@ export class FishSystem {
   public dispose(): void {
     for (let i = 0; i < this.batches.length; i++) {
       const batch = this.batches[i];
-      batch.geometry.dispose();
+      if (batch.ownsGeometry) batch.geometry.dispose();
       batch.material.dispose();
       batch.mesh.dispose();
     }

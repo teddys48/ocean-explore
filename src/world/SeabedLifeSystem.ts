@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { createBiomeSample, getTerrainHeight, getTerrainSlope, sampleBiomeAt } from '../sim/terrainMath';
 import { applyInfiniteBounds } from '../entities/InspectRegistry';
 import { applySonarPulse, type SonarPulseUniforms } from '../shaders/sonar.glsl';
+import { applyUnderwaterCaustics } from '../shaders/caustics.glsl';
+import type { AssetLoader } from '../engine/AssetLoader';
 
 const CHUNK_SIZE = 64;
 const GRID_RADIUS = 2; // 5x5 chunk grid
@@ -99,10 +101,13 @@ export class SeabedLifeSystem {
 
   private readonly morayGeo: THREE.BufferGeometry;
   private readonly morayMat: THREE.MeshStandardMaterial;
+  private readonly morayUsesExternalGeo: boolean;
   private readonly clamGeo: THREE.BufferGeometry;
   private readonly clamMat: THREE.MeshStandardMaterial;
+  private readonly clamUsesExternalGeo: boolean;
 
   private readonly uTime = { value: 0 };
+  private readonly causticUniforms = { uTime: this.uTime };
 
   // Per-slot chunk coordinates
   private readonly slotChunkX = new Int32Array(SLOT_COUNT);
@@ -127,11 +132,13 @@ export class SeabedLifeSystem {
   private lastCenterChunkX = 999999;
   private lastCenterChunkZ = 999999;
 
-  constructor(sonarUniforms?: SonarPulseUniforms) {
+  constructor(sonarUniforms?: SonarPulseUniforms, assetLoader?: AssetLoader) {
     this.group.name = 'SeabedLifeSystem';
 
     // --- Giant Moray Eel ---
-    this.morayGeo = buildMorayEelGeometry();
+    const morayOverride = assetLoader?.getInstancedAsset('morayEel') ?? null;
+    this.morayUsesExternalGeo = morayOverride !== null;
+    this.morayGeo = morayOverride ? morayOverride.geometry : buildMorayEelGeometry();
     this.eelEmergence = new Float32Array(MAX_EELS);
     this.eelEmergenceAttr = new THREE.InstancedBufferAttribute(this.eelEmergence, 1);
     this.morayGeo.setAttribute('aEmergence', this.eelEmergenceAttr);
@@ -140,11 +147,13 @@ export class SeabedLifeSystem {
     for (let i = 0; i < MAX_EELS; i++) eelPhases[i] = (i * 2.13) % (Math.PI * 2);
     this.morayGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(eelPhases, 1));
 
-    this.morayMat = new THREE.MeshStandardMaterial({
-      color: 0x4e6638,
-      roughness: 0.52,
-      metalness: 0.08,
-    });
+    this.morayMat = morayOverride
+      ? morayOverride.material.clone()
+      : new THREE.MeshStandardMaterial({
+          color: 0x4e6638,
+          roughness: 0.52,
+          metalness: 0.08,
+        });
     this.morayMat.customProgramCacheKey = () => 'moray-eel-v1';
     this.morayMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
@@ -164,6 +173,7 @@ export class SeabedLifeSystem {
         transformed.x += sin(uTime * 2.3 + aPhase + h * 4.2) * 0.14 * h;`,
       );
     };
+    applyUnderwaterCaustics(this.morayMat, this.causticUniforms, { intensity: 0.24, scale: 1.0 });
     if (sonarUniforms) applySonarPulse(this.morayMat, sonarUniforms);
 
     this.morayMesh = new THREE.InstancedMesh(this.morayGeo, this.morayMat, MAX_EELS);
@@ -172,17 +182,30 @@ export class SeabedLifeSystem {
     applyInfiniteBounds(this.morayMesh);
 
     // --- Giant Clam ---
-    this.clamGeo = buildGiantClamGeometry();
+    const clamOverride = assetLoader?.getInstancedAsset('giantClam') ?? null;
+    this.clamUsesExternalGeo = clamOverride !== null;
+    this.clamGeo = clamOverride ? clamOverride.geometry : buildGiantClamGeometry();
     this.clamClose = new Float32Array(MAX_CLAMS);
     this.clamCloseAttr = new THREE.InstancedBufferAttribute(this.clamClose, 1);
     this.clamGeo.setAttribute('aClose', this.clamCloseAttr);
 
-    this.clamMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.62,
-      metalness: 0.06,
-      side: THREE.DoubleSide,
-    });
+    if (clamOverride && !this.clamGeo.attributes.aValveSide) {
+      const posAttr = this.clamGeo.attributes.position as THREE.BufferAttribute;
+      const sides = new Float32Array(posAttr.count);
+      for (let i = 0; i < posAttr.count; i++) {
+        sides[i] = posAttr.getZ(i) >= 0 ? 1.0 : -1.0;
+      }
+      this.clamGeo.setAttribute('aValveSide', new THREE.BufferAttribute(sides, 1));
+    }
+
+    this.clamMat = clamOverride
+      ? clamOverride.material.clone()
+      : new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.62,
+          metalness: 0.06,
+          side: THREE.DoubleSide,
+        });
     this.clamMat.customProgramCacheKey = () => 'giant-clam-v1';
     this.clamMat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace(
@@ -199,6 +222,7 @@ export class SeabedLifeSystem {
         transformed.y *= mix(1.0, 0.78, aClose * 0.5);`,
       );
     };
+    applyUnderwaterCaustics(this.clamMat, this.causticUniforms, { intensity: 0.26, scale: 1.0 });
     if (sonarUniforms) applySonarPulse(this.clamMat, sonarUniforms);
 
     this.clamMesh = new THREE.InstancedMesh(this.clamGeo, this.clamMat, MAX_CLAMS);
@@ -396,10 +420,10 @@ export class SeabedLifeSystem {
   }
 
   public dispose(): void {
-    this.morayGeo.dispose();
+    if (!this.morayUsesExternalGeo) this.morayGeo.dispose();
     this.morayMat.dispose();
     this.morayMesh.dispose();
-    this.clamGeo.dispose();
+    if (!this.clamUsesExternalGeo) this.clamGeo.dispose();
     this.clamMat.dispose();
     this.clamMesh.dispose();
     this.group.clear();

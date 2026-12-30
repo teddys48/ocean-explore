@@ -31,6 +31,21 @@
         <div class="ctrl-item"><kbd>Click</kbd><span>Inspect Life</span></div>
       </div>
 
+      {#if !diveState.ready && diveState.assetsTotal > 0}
+        <div class="progress-wrap" aria-label="Asset loading progress">
+          <div class="progress-meta">
+            <span>Loading {diveState.loadingLabel || '3D models'}...</span>
+            <span>{diveState.assetsLoaded} / {diveState.assetsTotal}</span>
+          </div>
+          <div class="progress-track">
+            <div
+              class="progress-fill"
+              style="width: {Math.round((diveState.assetsLoaded / Math.max(1, diveState.assetsTotal)) * 100)}%"
+            ></div>
+          </div>
+        </div>
+      {/if}
+
       <button
         class="begin-btn"
         type="button"
@@ -210,6 +225,34 @@
     to {
       transform: rotate(360deg);
     }
+  }
+
+  .progress-wrap {
+    margin-bottom: 14px;
+    text-align: left;
+  }
+
+  .progress-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.72rem;
+    color: rgba(196, 232, 248, 0.86);
+    margin-bottom: 6px;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(18, 56, 84, 0.65);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #32d6f8, #7ff2ff);
+    transition: width 160ms ease;
   }
 
   .audio-note {

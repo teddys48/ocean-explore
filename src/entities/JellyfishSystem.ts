@@ -6,6 +6,7 @@ import {
   createJellyfishTentacleMaterial,
   type JellyfishUniforms,
 } from '../shaders/jellyfish.glsl';
+import type { AssetLoader } from '../engine/AssetLoader';
 
 const JELLYFISH_COUNT = 44;
 const JELLY_WRAP_DIST = 190;
@@ -119,11 +120,13 @@ export class JellyfishSystem {
   private readonly uniforms: JellyfishUniforms = { uTime: { value: 0 } };
 
   private readonly bellGeometry: THREE.BufferGeometry;
+  private readonly bellUsesExternalGeo: boolean;
   private readonly tentacleGeometry: THREE.BufferGeometry;
   private readonly bellMaterial: THREE.ShaderMaterial;
   private readonly tentacleMaterial: THREE.ShaderMaterial;
   private readonly bellMesh: THREE.InstancedMesh;
   private readonly tentacleMesh: THREE.InstancedMesh;
+  private readonly hasFullModelOverride: boolean;
 
   private readonly anchorX = new Float32Array(JELLYFISH_COUNT);
   private readonly anchorY = new Float32Array(JELLYFISH_COUNT);
@@ -139,10 +142,15 @@ export class JellyfishSystem {
   private readonly bandHalfY = new Float32Array(JELLYFISH_COUNT);
   private readonly rng = createRng(44112233);
 
-  constructor() {
+  constructor(assetLoader?: AssetLoader) {
     this.group.name = 'JellyfishSystem';
 
-    this.bellGeometry = buildBellGeometry();
+    const fullOverride = assetLoader?.getInstancedAsset('jellyfish') ?? null;
+    const bellOverride = fullOverride ?? assetLoader?.getInstancedAsset('jellyfishBell') ?? null;
+    this.hasFullModelOverride = fullOverride !== null;
+    this.bellUsesExternalGeo = bellOverride !== null;
+
+    this.bellGeometry = bellOverride ? bellOverride.geometry : buildBellGeometry();
     this.tentacleGeometry = buildTentacleClusterGeometry();
     this.bellMaterial = createJellyfishBellMaterial(this.uniforms);
     this.tentacleMaterial = createJellyfishTentacleMaterial(this.uniforms);
@@ -225,7 +233,9 @@ export class JellyfishSystem {
     if (this.tentacleMesh.instanceColor) this.tentacleMesh.instanceColor.needsUpdate = true;
 
     this.group.add(this.bellMesh);
-    this.group.add(this.tentacleMesh);
+    if (!this.hasFullModelOverride) {
+      this.group.add(this.tentacleMesh);
+    }
 
     this.syncTransforms(0);
   }
@@ -331,7 +341,7 @@ export class JellyfishSystem {
   }
 
   public dispose(): void {
-    this.bellGeometry.dispose();
+    if (!this.bellUsesExternalGeo) this.bellGeometry.dispose();
     this.tentacleGeometry.dispose();
     this.bellMaterial.dispose();
     this.tentacleMaterial.dispose();
